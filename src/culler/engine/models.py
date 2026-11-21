@@ -151,7 +151,7 @@ class ImageRecord(BaseModel):
             warnings.append("⚠ Underexposed")
         if self.overexposure_score is not None and self.overexposure_score > 15.0:
             warnings.append("⚠ Overexposed")
-        if self.eye_state == "Closed":
+        if self.eye_state in ["Both Eyes Closed", "One Eye Closed", "Closed"]:
             warnings.append("⚠ Eyes Closed")
         if self.eye_state == "Mid Blink":
             warnings.append("⚠ Mid Blink")

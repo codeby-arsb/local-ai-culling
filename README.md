@@ -1,8 +1,8 @@
 # Local AI Culling
 
-Local AI Culling is an open-source, cross-platform, completely offline, privacy-first AI-assisted image culling application built specifically for professional photographers. It analyzes your raw photo shoots, groups bursts, detects duplicates, evaluates technical quality (focus, noise, composition, expressions), and automatically organizes your images into `KEEP`, `REVIEW`, and `REJECT` folders so you can immediately begin editing your best work in Adobe Lightroom or your preferred editor.
+Local AI Culling is an open-source, cross-platform, privacy-first AI-assisted image culling application built specifically for professional photographers. It analyzes your raw photo shoots, groups bursts, detects duplicates, evaluates technical quality (focus, noise, expressions, experimental horizon tilt), and automatically organizes your images into `KEEP`, `REVIEW`, and `REJECT` folders so you can immediately begin editing your best work in Adobe Lightroom or your preferred editor.
 
-Because it runs 100% locally on your own hardware, your photographs are never uploaded to the cloud, ensuring total client privacy and eliminating subscription fees.
+The pipeline runs fully offline on your own local hardware after an initial one-time download of two model files (`yolov8n.pt` and `face_landmarker.task`), ensuring total client privacy and eliminating subscription fees.
 
 ## Platform & Hardware Support
 
@@ -20,11 +20,12 @@ Local AI Culling is engineered with a single, unified codebase that runs seamles
 
 - **Duplicate Detection**: Groups visually identical photos taken moments apart.
 - **Burst Detection & Ranking**: Identifies high-speed bursts and automatically selects the single best frame.
-- **Intelligent Classification**: Sorts images into `KEEP`, `REVIEW`, and `REJECT` based on customizable scoring.
-- **Expression Intelligence**: Understands facial semantics (e.g., closed eyes, blinking, awkward mouth shapes) to avoid penalizing artistic choices while flagging ruined shots.
+- **Intelligent Classification**: Sorts images into `KEEP`, `REVIEW`, and `REJECT` based on rule-based quality evaluation.
+- **Expression Intelligence**: Understands facial semantics (e.g., closed eyes, blinking, awkward mouth shapes) to avoid penalizing natural smiles and laughing while flagging ruined shots.
 - **Image Editability Engine**: Simulates shadow and highlight recovery on the raw preview to estimate real-world editability (penalizing noise and color degradation).
 - **Scene Intelligence**: Detects environmental and subject context (e.g., weddings, portraits, low-light).
-- **Photographer Feedback Dashboard**: A local web interface to review decisions, adjust thresholds, and understand exactly *why* the AI made a decision.
+- **Horizon Tilt Check (Experimental)**: Evaluates horizontal horizon alignment; defaults to a neutral score when no horizon is detected and does not affect KEEP/REVIEW/REJECT decisions.
+- **Photographer Feedback Dashboard**: A local web interface to review decisions and understand exactly *why* the AI made a decision.
 - **Hardlink Export Engine**: Instantly creates organized output folders using zero-byte storage hardlinks across Windows drives and POSIX filesystem devices. The original files are never duplicated or modified.
 - **Explainable Decisions**: Transparent scoring. No black-box AI magic—you can see exactly why a photo was rejected.
 
@@ -74,7 +75,7 @@ graph TD
     
     subgraph TA [Technical Analysis]
     B1(Blur & Focus)
-    B2(Composition)
+    B2(Horizon Tilt - Experimental)
     B3(Subject Quality)
     B4(Face & Eye State)
     B5(Editability Engine)
@@ -115,9 +116,9 @@ The dashboard includes an automated Session Management engine. When the pipeline
    ```
 
 4. **Model Placement:**
-   Models will download automatically on first run, or you can place them manually in the project root / `models/` directory:
-   - `yolov8n.pt` (Ultralytics YOLOv8)
-   - `face_landmarker.task` (MediaPipe FaceLandmarker)
+   Models will download automatically on first run into `models/`. For a fully offline workflow from the start, manually download and place the required model files into the `models/` directory (or the project root):
+   - `models/yolov8n.pt` (Ultralytics YOLOv8 nano model)
+   - `models/face_landmarker.task` (MediaPipe FaceLandmarker model; download from `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`)
 
 ## Usage
 
@@ -155,11 +156,18 @@ Open your browser to `http://localhost:5000`.
 
 ## Configuration
 
-The software is highly customizable via `config.yml`. Key configurable options include:
-- **`thresholds`**: Adjust the strictness for blur, noise, and face quality.
-- **`weights`**: Adjust how much different factors (e.g., composition vs focus) contribute to the final score.
+Runtime behavior is configured via `config.yml`.
+
+> **Note on Classification Scoring**: The core classification scoring thresholds (REJECT below 40.0, KEEP at 60.0 and above) and penalty weights are currently hard-coded in `src/culler/ai/classification.py`. Full user-customizable scoring weights and thresholds are planned for v1.1.
+
+### Configurable Settings (`config.yml`):
+- **`expression`**:
+  - `closed_threshold` (default: 0.6): Blink score threshold above which eyes are classified as closed.
+  - `mid_blink_threshold` (default: 0.35): Threshold above which eyes are flagged as Mid Blink.
+  - `mid_blink_threshold_when_smiling` (default: 0.5): Relaxed threshold when the subject is smiling (smile score > 0.4) to avoid penalizing natural laughter and squinting.
+- **`confidence`**: Sigmoid calibration parameters (`midpoint_keep: 60`, `midpoint_reject: 40`, `steepness: 0.11`, `burst_cap: 55`).
 - **`export.mode`**: Choose between `hardlink` (default, zero extra storage) or `copy`.
-- **`culling.max_burst_time_gap`**: The maximum time gap (in seconds) to consider photos part of the same burst.
+- **`modules`**: Toggles for enabling/disabling individual analysis modules (`confidence_engine`, `eye_state`, `semantic_composition`).
 
 ---
 

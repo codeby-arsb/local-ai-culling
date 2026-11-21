@@ -56,6 +56,10 @@ def export_metadata(records: List[ImageRecord], output_dir: str):
                         "eye_score": box.get("eye_score", 0.0),
                         "expression_type": box.get("expression_type", "Unknown"),
                         "expression_confidence": box.get("expression_confidence", 0.0),
+                        "blink_left": box.get("blink_left", 0.0),
+                        "blink_right": box.get("blink_right", 0.0),
+                        "smile_score": box.get("smile_score", 0.0),
+                        "jaw_open": box.get("jaw_open", 0.0),
                     }
                 )
 
