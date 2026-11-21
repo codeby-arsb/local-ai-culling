@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """
-Evaluation Harness against Photographer Keeps (Stage 2b)
+Evaluation Harness against Photographer Keeps (Stage 2b & Stage 3a)
 
 Evaluates AI culling outputs against a photographer's curated keep selection folder.
-Supports offline metric re-evaluation and threshold overrides without modifying
-any pipeline or model code.
+Supports:
+  - Multi-dataset evaluation (--dataset NAME:OUTPUT_DIR:KEEPS_DIR)
+  - Candidate scoring models M0 to M4 offline evaluation
+  - Chronological ordering by capture time or photo number
+  - Burst-safe 70% boundary split for non-SAM datasets (SAM split at photo 165)
+  - Detailed recall, precision, percentile ranking, and burst pick agreement metrics
 """
 
 import argparse
@@ -14,6 +18,32 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+
+# Support importing candidates module whether executed as script or imported as package
+try:
+    from scripts.candidates import (
+        compute_hard_fails,
+        compute_local_percentiles,
+        compute_whole_percentiles,
+        evaluate_model_metrics,
+        run_model_m0,
+        run_model_m1,
+        run_model_m2,
+        run_model_m3,
+        run_model_m4,
+    )
+except ImportError:
+    from candidates import (  # type: ignore
+        compute_hard_fails,
+        compute_local_percentiles,
+        compute_whole_percentiles,
+        evaluate_model_metrics,
+        run_model_m0,
+        run_model_m1,
+        run_model_m2,
+        run_model_m3,
+        run_model_m4,
+    )
 
 
 def parse_overrides(override_args: Optional[List[str]]) -> Dict[str, float]:
@@ -75,37 +105,81 @@ def extract_photo_number(filename: str, default_idx: int) -> int:
     return default_idx
 
 
+def sort_chronologically(df: pd.DataFrame) -> pd.DataFrame:
+    """Sorts dataframe chronologically by capture time, falling back to photo number in filename."""
+    time_cols = ["capture_time", "datetime_original", "timestamp", "exif_datetime", "created_at"]
+    found_time_col = None
+    for tc in time_cols:
+        if tc in df.columns and df[tc].notna().any():
+            found_time_col = tc
+            break
+
+    if found_time_col is not None:
+        try:
+            df["_parsed_time"] = pd.to_datetime(df[found_time_col], errors="coerce")
+            if df["_parsed_time"].notna().sum() > 0:
+                df = df.sort_values("_parsed_time").reset_index(drop=True)
+                df = df.drop(columns=["_parsed_time"])
+                return df
+        except Exception:
+            pass
+
+    # Fall back to photo number extracted from filename
+    df["photo_num"] = [
+        extract_photo_number(row["filename"], idx + 1)
+        for idx, row in df.iterrows()
+    ]
+    df = df.sort_values("photo_num").reset_index(drop=True)
+    return df
+
+
 def find_burst_split_boundary(
-    df: pd.DataFrame, target_photo_num: int = 165
+    df: pd.DataFrame,
+    target_photo_num: Optional[int] = None,
+    target_ratio: float = 0.70,
 ) -> Tuple[int, str]:
     """
-    Finds the burst-safe split point nearest to target_photo_num.
-    Guarantees no burst group is split across the tuning and holdout sets.
+    Finds the burst-safe split point.
+    If target_photo_num is provided (e.g. 165 for SAM), finds boundary closest to that photo number.
+    Otherwise, splits at the burst boundary nearest target_ratio (default 70%) of dataset length.
+    Guarantees no burst group is split across tuning and holdout sets.
     Returns (split_index, split_description).
     """
+    n = len(df)
+    if n == 0:
+        return 0, "Empty dataset"
+
     if "duplicate_group_id" not in df.columns:
-        split_idx = min(target_photo_num, len(df))
+        if target_photo_num is not None and "photo_num" in df.columns:
+            matches = [i for i, row in df.iterrows() if row["photo_num"] > target_photo_num]
+            split_idx = matches[0] if matches else min(target_photo_num, n)
+        else:
+            split_idx = int(round(target_ratio * n))
         return split_idx, f"Simple index split at {split_idx} (no burst data found)"
 
-    n = len(df)
     valid_splits = []
 
-    # Check every boundary between photo i and i+1
-    for i in range(1, n):
-        prev_group = df.iloc[i - 1].get("duplicate_group_id")
-        curr_group = df.iloc[i].get("duplicate_group_id")
-
-        # If neither is in a group, or they belong to different groups, boundary is valid
-        if not prev_group or not curr_group or (prev_group != curr_group):
-            photo_num = df.iloc[i - 1]["photo_num"]
-            distance = abs(photo_num - target_photo_num)
-            valid_splits.append((distance, i, photo_num))
+    if target_photo_num is not None and "photo_num" in df.columns:
+        for i in range(1, n):
+            prev_group = df.iloc[i - 1].get("duplicate_group_id")
+            curr_group = df.iloc[i].get("duplicate_group_id")
+            if not prev_group or not curr_group or (prev_group != curr_group):
+                p_num = df.iloc[i - 1]["photo_num"]
+                dist = abs(p_num - target_photo_num)
+                valid_splits.append((dist, i, p_num))
+    else:
+        target_idx = int(round(target_ratio * n))
+        for i in range(1, n):
+            prev_group = df.iloc[i - 1].get("duplicate_group_id")
+            curr_group = df.iloc[i].get("duplicate_group_id")
+            if not prev_group or not curr_group or (prev_group != curr_group):
+                dist = abs(i - target_idx)
+                valid_splits.append((dist, i, df.iloc[i - 1].get("photo_num", i)))
 
     if not valid_splits:
-        split_idx = min(target_photo_num, n)
+        split_idx = int(round(target_ratio * n))
         return split_idx, f"No burst boundary found; split at {split_idx}"
 
-    # Pick the split with minimum distance to target_photo_num
     valid_splits.sort(key=lambda x: (x[0], x[1]))
     best_dist, split_idx, last_photo_num = valid_splits[0]
 
@@ -113,7 +187,7 @@ def find_burst_split_boundary(
     next_fn = df.iloc[split_idx]["filename"] if split_idx < n else "END"
     desc = (
         f"Split after photo {last_photo_num} (`{prev_fn}`) before `{next_fn}` "
-        f"(index {split_idx}, distance {best_dist} from target {target_photo_num})"
+        f"(index {split_idx}, {split_idx}/{n} = {split_idx/n*100:.1f}%)"
     )
     return split_idx, desc
 
@@ -122,7 +196,6 @@ def load_components_dataframe(output_dir: Path) -> pd.DataFrame:
     """Loads or generates score components from pipeline output directory."""
     df: Optional[pd.DataFrame] = None
 
-    # 1. Check for pre-saved eval_components.csv or scoring_components.csv or /tmp/df_diag.csv
     candidates = [
         output_dir / "eval_components.csv",
         output_dir / "scoring_components.csv",
@@ -133,7 +206,6 @@ def load_components_dataframe(output_dir: Path) -> pd.DataFrame:
             df = pd.read_csv(c)
             break
 
-    # 2. Check for final_export.csv
     export_csv = output_dir / "final_export.csv"
     df_exp = pd.read_csv(export_csv) if export_csv.exists() else None
 
@@ -172,6 +244,25 @@ def load_components_dataframe(output_dir: Path) -> pd.DataFrame:
         else:
             df["duplicate_group_id"] = ""
 
+    if "eye_state" not in df.columns:
+        if df_exp is not None and "Eye State" in df_exp.columns:
+            eye_map = dict(zip(df_exp["Filename"], df_exp["Eye State"].fillna("")))
+            df["eye_state"] = df["filename"].map(eye_map).fillna("")
+        else:
+            df["eye_state"] = ""
+
+    if "mean_brightness" not in df.columns:
+        if "average_brightness" in df.columns:
+            df["mean_brightness"] = df["average_brightness"]
+        else:
+            df["mean_brightness"] = 100.0
+
+    if "face_count" not in df.columns:
+        if "face_confidence" in df.columns:
+            df["face_count"] = df["face_confidence"].apply(lambda fc: 1 if fc > 0 else 0)
+        else:
+            df["face_count"] = 0
+
     return df
 
 
@@ -203,7 +294,6 @@ def recompute_scores_and_classification(
         orig_ue = float(row.get("penalty_ue", 0.0))
         orig_edit = float(row.get("penalty_edit", 0.0))
 
-        # Apply UE penalty override or cap
         if ue_pen_override is not None:
             p_ue = float(ue_pen_override)
         elif cap_ue is not None:
@@ -211,7 +301,6 @@ def recompute_scores_and_classification(
         else:
             p_ue = orig_ue
 
-        # Apply Editability penalty override or cap
         if edit_pen_override is not None:
             p_edit = float(edit_pen_override)
         elif cap_edit is not None:
@@ -219,13 +308,10 @@ def recompute_scores_and_classification(
         else:
             p_edit = orig_edit
 
-        # Base mathematical score
         score = term_ss + term_sv + term_fc + term_fs - pen_noise - p_ue - pen_expr - p_edit
-
         ss_val = float(row.get("subject_sharpness", 50.0))
         is_best = str(row.get("is_best_frame", "Yes")).lower() in {"yes", "true", "1"}
 
-        # Decision matrix
         if score < reject_thresh or ss_val < 10.0:
             classification = "REJECT"
         elif score >= keep_thresh and ss_val > 30.0:
@@ -247,7 +333,7 @@ def recompute_scores_and_classification(
 
 
 def compute_subset_metrics(name: str, sub_df: pd.DataFrame) -> Dict[str, Any]:
-    """Computes summary statistics for a dataset partition."""
+    """Computes summary statistics for a dataset partition (Stage 2b format)."""
     total = len(sub_df)
     keeps = sub_df[sub_df["in_my_keeps"] == "yes"]
     non_keeps = sub_df[sub_df["in_my_keeps"] == "no"]
@@ -313,16 +399,113 @@ def format_summary_markdown(m: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_candidate_models_table(
+    partition_name: str,
+    metrics_by_model: Dict[str, Dict[str, Any]],
+) -> str:
+    """Formats candidate models comparison into standard Stage 3a markdown table."""
+    lines = [
+        f"### {partition_name}",
+        "",
+        "| Model | Keeps in REJ (cnt/%) | REJ size (cnt/%) | KEEP size (cnt/%) | KEEP prec | REVIEW size (cnt/%) | Recall@30% | Recall@20% | Avg Pct Rank | Burst Pick Agr (model / random) |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for model_name, m in metrics_by_model.items():
+        k_in_rej_str = f"{m['keeps_in_rej']} ({m['keeps_in_rej_pct']:.1f}%)"
+        rej_size_str = f"{m['tool_rej']} ({m['tool_rej_pct']:.1f}%)"
+        keep_size_str = f"{m['tool_keep']} ({m['tool_keep_pct']:.1f}%)"
+        keep_prec_str = f"{m['keep_precision']:.1f}%"
+        rev_size_str = f"{m['tool_rev']} ({m['tool_rev_pct']:.1f}%)"
+        rec30_str = f"{m['recall_top30']:.1f}%"
+        rec20_str = f"{m['recall_top20']:.1f}%"
+        avg_rank_str = f"{m['avg_pct_rank']:.1f}"
+        burst_str = f"{m['burst_agreement_pct']:.1f}% / {m['burst_random_pct']:.1f}%"
+
+        lines.append(
+            f"| **{model_name}** | {k_in_rej_str} | {rej_size_str} | {keep_size_str} | {keep_prec_str} | {rev_size_str} | {rec30_str} | {rec20_str} | {avg_rank_str} | {burst_str} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def run_candidate_models_pipeline(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Computes scores and classifications for all candidate models (M0 through M4)
+    and attaches them as columns on the dataframe.
+    """
+    df_out = df.copy()
+    raw_ss = df_out["subject_sharpness"].values
+    local_ss_pct = compute_local_percentiles(raw_ss, window_before=20, window_after=20)
+    whole_ss_pct = compute_whole_percentiles(raw_ss)
+    hard_fails, reasons = compute_hard_fails(df_out, local_ss_pct)
+
+    df_out["local_ss_pct"] = local_ss_pct
+    df_out["whole_ss_pct"] = whole_ss_pct
+    df_out["hard_fail"] = hard_fails
+    df_out["hard_fail_reason"] = reasons
+
+    s0, c0 = run_model_m0(df_out)
+    df_out["m0_score"] = s0
+    df_out["m0_class"] = c0
+
+    s1, c1 = run_model_m1(df_out)
+    df_out["m1_score"] = s1
+    df_out["m1_class"] = c1
+
+    s2, c2 = run_model_m2(df_out, local_ss_pct, hard_fails)
+    df_out["m2_score"] = s2
+    df_out["m2_class"] = c2
+
+    s3, c3 = run_model_m3(df_out, whole_ss_pct, hard_fails)
+    df_out["m3_score"] = s3
+    df_out["m3_class"] = c3
+
+    s4, c4 = run_model_m4(df_out, local_ss_pct, hard_fails)
+    df_out["m4_score"] = s4
+    df_out["m4_class"] = c4
+
+    return df_out
+
+
+def evaluate_dataset_candidates(
+    df_enriched: pd.DataFrame,
+    split_idx: int,
+) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """
+    Evaluates M0 through M4 across Whole, Tuning, and Holdout partitions.
+    """
+    tuning_df = df_enriched.iloc[:split_idx].copy()
+    holdout_df = df_enriched.iloc[split_idx:].copy()
+
+    partitions = {
+        "Whole Set": df_enriched,
+        "Tuning Set": tuning_df,
+        "Holdout Set": holdout_df,
+    }
+
+    results: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for part_name, sub_df in partitions.items():
+        results[part_name] = {}
+        for m in ["M0", "M1", "M2", "M3", "M4"]:
+            score_col = f"{m.lower()}_score"
+            class_col = f"{m.lower()}_class"
+            results[part_name][m] = evaluate_model_metrics(sub_df, score_col, class_col)
+
+    return results
+
+
 def evaluate_dataset(
     output_dir: Path,
     keeps_dir: Path,
     csv_output_path: Optional[Path] = None,
     overrides: Optional[Dict[str, float]] = None,
-    target_photo_num: int = 165,
-) -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]], str]:
+    target_photo_num: Optional[int] = 165,
+    target_ratio: float = 0.70,
+    dataset_name: str = "Dataset",
+    run_candidates: bool = False,
+) -> Tuple[pd.DataFrame, Dict[str, Any], str]:
     """
-    Main evaluation routine.
-    Returns (per_photo_df, metrics_by_partition, split_description).
+    Main evaluation routine. Supports single override (Stage 2b) and candidate models (Stage 3a).
     """
     if overrides is None:
         overrides = {}
@@ -330,29 +513,20 @@ def evaluate_dataset(
     if not keeps_dir.exists():
         raise FileNotFoundError(f"Keeps folder does not exist: {keeps_dir}")
 
-    # 1. Identify photos in keeps folder
     keep_filenames = {
         f.name
         for f in keeps_dir.iterdir()
         if f.is_file() and not f.name.startswith(".")
     }
 
-    # 2. Load component metrics
     df = load_components_dataframe(output_dir)
 
-    # Label ground-truth keeps
     df["in_my_keeps"] = df["filename"].apply(
         lambda fn: "yes" if fn in keep_filenames else "no"
     )
 
-    # Sort photos chronologically by photo number
-    df["photo_num"] = [
-        extract_photo_number(row["filename"], idx + 1)
-        for idx, row in df.iterrows()
-    ]
-    df = df.sort_values("photo_num").reset_index(drop=True)
+    df = sort_chronologically(df)
 
-    # Ensure burst sizes and duplicate group exist
     if "burst_size" not in df.columns:
         if "duplicate_group_id" in df.columns:
             counts = df["duplicate_group_id"].value_counts().to_dict()
@@ -362,24 +536,39 @@ def evaluate_dataset(
         else:
             df["burst_size"] = 1
 
-    # 3. Apply overrides if present
+    # Determine burst split boundary
+    is_sam = "sam" in dataset_name.lower() or "sam" in str(output_dir).lower()
+    p_num_target = target_photo_num if is_sam else None
+
+    split_idx, split_desc = find_burst_split_boundary(
+        df, target_photo_num=p_num_target, target_ratio=target_ratio
+    )
+
+    # If run_candidates is True, execute Stage 3a candidate models pipeline
+    if run_candidates and not overrides:
+        df_enriched = run_candidate_models_pipeline(df)
+        candidate_metrics = evaluate_dataset_candidates(df_enriched, split_idx)
+
+        if csv_output_path:
+            csv_path = Path(csv_output_path)
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            df_enriched.to_csv(csv_path, index=False)
+
+        return df_enriched, candidate_metrics, split_desc
+
+    # Otherwise, execute Stage 2b evaluation (with or without overrides)
     if overrides:
         df = recompute_scores_and_classification(df, overrides)
-
-    # 4. Determine burst-safe split boundary
-    split_idx, split_desc = find_burst_split_boundary(df, target_photo_num)
 
     tuning_df = df.iloc[:split_idx].copy()
     holdout_df = df.iloc[split_idx:].copy()
 
-    # 5. Compute metrics for each partition
     metrics = {
         "whole": compute_subset_metrics("WHOLE SET", df),
         "tuning": compute_subset_metrics("TUNING SET", tuning_df),
         "holdout": compute_subset_metrics("HOLDOUT SET", holdout_df),
     }
 
-    # 6. Format per-photo CSV
     df_export = pd.DataFrame()
     df_export["filename"] = df["filename"]
     df_export["in_my_keeps"] = df["in_my_keeps"]
@@ -397,75 +586,173 @@ def evaluate_dataset(
     df_export["editability_penalty"] = df["penalty_edit"]
 
     if csv_output_path:
-        csv_output_path = Path(csv_output_path)
-        csv_output_path.parent.mkdir(parents=True, exist_ok=True)
-        df_export.to_csv(csv_output_path, index=False)
+        csv_path = Path(csv_output_path)
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        df_export.to_csv(csv_path, index=False)
 
     return df_export, metrics, split_desc
 
 
+def parse_dataset_spec(spec: str) -> Tuple[str, Path, Path]:
+    """Parses a dataset specification in NAME:OUTPUT_DIR:KEEPS_DIR format."""
+    parts = spec.split(":")
+    if len(parts) != 3:
+        raise ValueError(
+            f"Invalid dataset specification '{spec}'. Format must be NAME:OUTPUT_DIR:KEEPS_DIR"
+        )
+    name, out_str, keeps_str = parts[0].strip(), parts[1].strip(), parts[2].strip()
+    return name, Path(out_str), Path(keeps_str)
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Local AI Culling - Keeps Evaluation Harness"
+        description="Local AI Culling - Candidate Scoring Models Evaluation Harness (Stage 3a)"
     )
     parser.add_argument(
         "pipeline_output",
         type=str,
-        help="Path to pipeline output directory (e.g. /tmp/output_sam or output)",
+        nargs="?",
+        default=None,
+        help="Path to pipeline output directory (optional if --dataset is used)",
     )
     parser.add_argument(
         "keeps_folder",
         type=str,
-        help="Path to photographer keeps directory (e.g. test_datasets/SAM_my_keeps)",
+        nargs="?",
+        default=None,
+        help="Path to photographer keeps directory (optional if --dataset is used)",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=str,
+        action="append",
+        help="Repeatable dataset specification: NAME:OUTPUT_DIR:KEEPS_DIR",
     )
     parser.add_argument(
         "--csv-output",
         "-o",
         type=str,
-        default="/tmp/eval_keeps_per_photo.csv",
-        help="Path to save per-photo evaluation CSV (default: /tmp/eval_keeps_per_photo.csv)",
+        default=None,
+        help="Path to save per-photo evaluation CSV",
     )
     parser.add_argument(
         "--override",
         type=str,
         action="append",
-        help="Offline override string (e.g. 'underexposure_penalty=0' or 'cap_ue=5,cap_edit=5')",
+        help="Offline override string (e.g. 'underexposure_penalty=0')",
     )
 
     args = parser.parse_args()
 
-    pipeline_output_path = Path(args.pipeline_output)
-    keeps_path = Path(args.keeps_folder)
-    csv_path = Path(args.csv_output)
+    # Build dataset list
+    datasets: List[Tuple[str, Path, Path]] = []
+    if args.dataset:
+        for d_spec in args.dataset:
+            datasets.append(parse_dataset_spec(d_spec))
+    elif args.pipeline_output and args.keeps_folder:
+        out_p = Path(args.pipeline_output)
+        k_p = Path(args.keeps_folder)
+        d_name = "SAM" if ("sam" in str(out_p).lower() or "sam" in str(k_p).lower()) else "Dataset"
+        datasets.append((d_name, out_p, k_p))
+    else:
+        parser.error(
+            "Must provide either positional 'pipeline_output' and 'keeps_folder' "
+            "or one or more '--dataset NAME:OUTPUT_DIR:KEEPS_DIR' arguments."
+        )
 
     overrides = parse_overrides(args.override)
 
     print("==================================================")
-    print(" Local AI Culling - Keeps Evaluation Harness")
+    print(" Local AI Culling - Scoring Evaluation Harness")
     print("==================================================")
-    print(f"Pipeline Output: {pipeline_output_path}")
-    print(f"Keeps Folder:    {keeps_path}")
-    print(f"CSV Destination: {csv_path}")
+    for name, out_dir, keeps_dir in datasets:
+        print(f"Dataset [{name}]:\n  Output: {out_dir}\n  Keeps:  {keeps_dir}")
     if overrides:
         print(f"Active Overrides: {overrides}")
     print("==================================================\n")
 
-    try:
-        _, metrics, split_desc = evaluate_dataset(
-            output_dir=pipeline_output_path,
-            keeps_dir=keeps_path,
-            csv_output_path=csv_path,
-            overrides=overrides,
-        )
-    except Exception as e:
-        print(f"Error during evaluation: {e}", file=sys.stderr)
-        sys.exit(1)
+    # If running with overrides (Stage 2b legacy mode)
+    if overrides:
+        for name, out_dir, keeps_dir in datasets:
+            try:
+                _, metrics, split_desc = evaluate_dataset(
+                    output_dir=out_dir,
+                    keeps_dir=keeps_dir,
+                    csv_output_path=Path(args.csv_output) if args.csv_output else None,
+                    overrides=overrides,
+                    dataset_name=name,
+                )
+                print(f"## Dataset: {name}")
+                print(f"Burst Split Boundary:\n  {split_desc}\n")
+                print(format_summary_markdown(metrics["whole"]))
+                print(format_summary_markdown(metrics["tuning"]))
+                print(format_summary_markdown(metrics["holdout"]))
+            except Exception as e:
+                print(f"Error evaluating dataset {name}: {e}", file=sys.stderr)
+                sys.exit(1)
+        return
 
-    print(f"Burst Split Boundary:\n  {split_desc}\n")
-    print(format_summary_markdown(metrics["whole"]))
-    print(format_summary_markdown(metrics["tuning"]))
-    print(format_summary_markdown(metrics["holdout"]))
-    print(f"Per-photo CSV saved to: {csv_path}")
+    # Stage 3a Candidate Models Evaluation Mode
+    evaluated_datasets = []
+    for name, out_dir, keeps_dir in datasets:
+        try:
+            df_exp, cand_metrics, split_desc = evaluate_dataset(
+                output_dir=out_dir,
+                keeps_dir=keeps_dir,
+                csv_output_path=Path(args.csv_output) if args.csv_output else None,
+                overrides=None,
+                dataset_name=name,
+                run_candidates=True,
+            )
+            evaluated_datasets.append((name, df_exp, cand_metrics, split_desc))
+        except Exception as e:
+            print(f"Error evaluating dataset {name}: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    # Print report per dataset
+    for name, df_exp, cand_metrics, split_desc in evaluated_datasets:
+        print(f"## Dataset: {name} (N={len(df_exp)})")
+        print(f"Burst Split Boundary:\n  {split_desc}\n")
+        print(format_candidate_models_table(f"Whole Set ({name})", cand_metrics["Whole Set"]))
+        print(format_candidate_models_table(f"Tuning Set ({name})", cand_metrics["Tuning Set"]))
+        print(format_candidate_models_table(f"Holdout Set ({name})", cand_metrics["Holdout Set"]))
+
+    # If more than one dataset was supplied, report Combined
+    if len(evaluated_datasets) > 1:
+        print("## Combined Datasets Report")
+        combined_dfs = [d[1] for d in evaluated_datasets]
+        df_combined = pd.concat(combined_dfs, ignore_index=True)
+
+        # For combined tuning / holdout, gather based on split boundaries
+        combined_tuning_list = []
+        combined_holdout_list = []
+        for name, df_exp, _, _ in evaluated_datasets:
+            is_sam = "sam" in name.lower()
+            split_idx, _ = find_burst_split_boundary(
+                df_exp, target_photo_num=165 if is_sam else None, target_ratio=0.70
+            )
+            combined_tuning_list.append(df_exp.iloc[:split_idx])
+            combined_holdout_list.append(df_exp.iloc[split_idx:])
+
+        df_comb_tuning = pd.concat(combined_tuning_list, ignore_index=True)
+        df_comb_holdout = pd.concat(combined_holdout_list, ignore_index=True)
+
+        comb_partitions = {
+            "Whole Set (Combined)": df_combined,
+            "Tuning Set (Combined)": df_comb_tuning,
+            "Holdout Set (Combined)": df_comb_holdout,
+        }
+
+        for part_name, sub_df in comb_partitions.items():
+            metrics_by_model = {}
+            for m in ["M0", "M1", "M2", "M3", "M4"]:
+                metrics_by_model[m] = evaluate_model_metrics(
+                    sub_df, f"{m.lower()}_score", f"{m.lower()}_class"
+                )
+            print(format_candidate_models_table(part_name, metrics_by_model))
+
+    if args.csv_output:
+        print(f"Per-photo CSV saved to: {args.csv_output}")
 
 
 if __name__ == "__main__":
