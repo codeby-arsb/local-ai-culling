@@ -78,6 +78,68 @@ def compute_hard_fails(
     return hard_fails, reasons
 
 
+def compute_local_medians(
+    values: np.ndarray, window_before: int = 20, window_after: int = 20
+) -> np.ndarray:
+    """
+    Computes the median of each value within its local neighbourhood window.
+    Window size is [max(0, i - window_before) : min(N, i + window_after + 1)].
+    Missing/NaN values in the window are excluded.
+    """
+    n = len(values)
+    medians = np.zeros(n, dtype=float)
+
+    for i in range(n):
+        start = max(0, i - window_before)
+        end = min(n, i + window_after + 1)
+        local_window = values[start:end]
+        valid_vals = local_window[~np.isnan(local_window)]
+        medians[i] = float(np.median(valid_vals)) if len(valid_vals) > 0 else np.nan
+
+    return medians
+
+
+def compute_hard_fails_m5(
+    df: pd.DataFrame, local_medians: np.ndarray, r: float
+) -> Tuple[np.ndarray, List[str]]:
+    """
+    Computes hard fail status for M5:
+      1. Raw subject sharpness < R * local median (window +-20 photos).
+         If subject sharpness is missing/NaN, this rule is skipped.
+      2. Mean brightness < 12 or > 245.
+      3. Eye state is 'Both Eyes Closed' AND a face was detected.
+    """
+    n = len(df)
+    hard_fails = np.zeros(n, dtype=bool)
+    reasons = ["" for _ in range(n)]
+
+    raw_ss = df["subject_sharpness"].values
+    mean_br = df.get("mean_brightness", df.get("average_brightness", pd.Series(100.0, index=df.index))).values
+    eye_states = df.get("eye_state", pd.Series("", index=df.index)).fillna("").values
+    face_counts = df.get("face_count", df.get("number_of_faces", pd.Series(0, index=df.index))).fillna(0).values
+
+    for i in range(n):
+        fail_sharp = False
+        if not np.isnan(raw_ss[i]) and not np.isnan(local_medians[i]):
+            fail_sharp = bool(raw_ss[i] < r * local_medians[i])
+
+        fail_bright = bool(mean_br[i] < 12.0 or mean_br[i] > 245.0)
+        fail_eyes = bool(eye_states[i] == "Both Eyes Closed" and face_counts[i] > 0)
+
+        if fail_sharp or fail_bright or fail_eyes:
+            hard_fails[i] = True
+            r_list = []
+            if fail_sharp:
+                r_list.append(f"Subject Sharpness < {r:.2f}*Median ({raw_ss[i]:.1f} < {r * local_medians[i]:.1f})")
+            if fail_bright:
+                r_list.append(f"Extreme Brightness ({mean_br[i]:.1f})")
+            if fail_eyes:
+                r_list.append("Both Eyes Closed with Face")
+            reasons[i] = " | ".join(r_list)
+
+    return hard_fails, reasons
+
+
 def run_model_m0(df: pd.DataFrame) -> Tuple[np.ndarray, List[str]]:
     """
     M0 = current baseline behaviour.
@@ -283,6 +345,53 @@ def run_model_m4(
             classes.append("REVIEW")
 
     return scores, classes
+
+
+def run_model_m5(
+    df: pd.DataFrame,
+    r: float = 0.30,
+) -> Tuple[np.ndarray, List[str]]:
+    """
+    M5 = M2, except the sharpness hard-fail rule is replaced by:
+      REJECT if raw subject sharpness < R x (median raw subject sharpness
+      of the 41 photos nearest in capture order, 20 before and 20 after,
+      the photo itself included).
+      If subject sharpness is missing for a photo, skip this rule for it.
+    The brightness (<12 or >245) and closed-eyes-with-face rules stay.
+    """
+    scores, _ = run_model_m1(df)
+    n = len(df)
+    raw_ss = df["subject_sharpness"].values
+    local_meds = compute_local_medians(raw_ss, window_before=20, window_after=20)
+    hard_fails, _ = compute_hard_fails_m5(df, local_meds, r)
+
+    score_thresh = float(np.percentile(scores, 85.0))
+
+    classes = []
+    for i in range(n):
+        if hard_fails[i]:
+            classes.append("REJECT")
+        elif scores[i] >= score_thresh:
+            classes.append("KEEP")
+        else:
+            classes.append("REVIEW")
+
+    return scores, classes
+
+
+def run_model_m5a(df: pd.DataFrame) -> Tuple[np.ndarray, List[str]]:
+    """M5 with R = 0.20."""
+    return run_model_m5(df, r=0.20)
+
+
+def run_model_m5b(df: pd.DataFrame) -> Tuple[np.ndarray, List[str]]:
+    """M5 with R = 0.30."""
+    return run_model_m5(df, r=0.30)
+
+
+def run_model_m5c(df: pd.DataFrame) -> Tuple[np.ndarray, List[str]]:
+    """M5 with R = 0.40."""
+    return run_model_m5(df, r=0.40)
 
 
 def evaluate_model_metrics(

@@ -7,6 +7,8 @@ import pandas as pd
 
 from scripts.candidates import (
     compute_hard_fails,
+    compute_hard_fails_m5,
+    compute_local_medians,
     compute_local_percentiles,
     compute_whole_percentiles,
     evaluate_model_metrics,
@@ -15,6 +17,10 @@ from scripts.candidates import (
     run_model_m2,
     run_model_m3,
     run_model_m4,
+    run_model_m5,
+    run_model_m5a,
+    run_model_m5b,
+    run_model_m5c,
 )
 from scripts.eval_keeps import (
     evaluate_dataset,
@@ -328,9 +334,105 @@ class TestStage3Models(unittest.TestCase):
 
             self.assertIn("m0_score", df_exp.columns)
             self.assertIn("m4_score", df_exp.columns)
+            self.assertIn("m5b_score", df_exp.columns)
             self.assertIn("Whole Set", cand_metrics)
             self.assertIn("M0", cand_metrics["Whole Set"])
             self.assertIn("M4", cand_metrics["Whole Set"])
+            self.assertIn("M5b", cand_metrics["Whole Set"])
+
+    def test_compute_local_medians(self):
+        values = np.array([10.0, 20.0, 30.0, 40.0, 50.0, np.nan, 70.0])
+        meds = compute_local_medians(values, window_before=1, window_after=1)
+        # At index 1: window [10, 20, 30] -> median 20
+        self.assertAlmostEqual(meds[1], 20.0)
+        # At index 4: window [40, 50, nan] -> valid [40, 50] -> median 45
+        self.assertAlmostEqual(meds[4], 45.0)
+
+    def test_compute_hard_fails_m5(self):
+        data = [
+            {"subject_sharpness": 15.0, "mean_brightness": 100.0, "eye_state": "Open", "face_count": 1},
+            {"subject_sharpness": 80.0, "mean_brightness": 100.0, "eye_state": "Open", "face_count": 1},
+            {"subject_sharpness": np.nan, "mean_brightness": 100.0, "eye_state": "Open", "face_count": 1},
+            {"subject_sharpness": 50.0, "mean_brightness": 8.0, "eye_state": "Open", "face_count": 0},
+            {"subject_sharpness": 50.0, "mean_brightness": 100.0, "eye_state": "Both Eyes Closed", "face_count": 1},
+        ]
+        df = pd.DataFrame(data)
+        local_meds = np.array([100.0, 100.0, 100.0, 100.0, 100.0])
+        # R = 0.30 -> threshold 30.0
+        hard_fails, reasons = compute_hard_fails_m5(df, local_meds, r=0.30)
+        # 0: 15 < 30 -> hard fail
+        self.assertTrue(hard_fails[0])
+        self.assertIn("Subject Sharpness < 0.30*Median", reasons[0])
+        # 1: 80 >= 30 -> pass
+        self.assertFalse(hard_fails[1])
+        # 2: nan -> skip sharpness rule -> pass
+        self.assertFalse(hard_fails[2])
+        # 3: br < 12 -> hard fail
+        self.assertTrue(hard_fails[3])
+        # 4: eyes closed with face -> hard fail
+        self.assertTrue(hard_fails[4])
+
+    def test_run_model_m5_variants(self):
+        data = [
+            {
+                "filename": "f1.jpg",
+                "subject_sharpness": 25.0,  # 25 < 0.30*100 (hard fail on M5b) but 25 >= 0.20*100 (pass on M5a)
+                "term_ss": 7.5,
+                "term_sv": 20.0,
+                "term_fc": 10.0,
+                "term_fs": 5.0,
+                "penalty_noise": 0.0,
+                "penalty_ue": 0.0,
+                "penalty_expr": 0.0,
+                "penalty_edit": 0.0,
+                "is_best_frame": "Yes",
+                "mean_brightness": 120.0,
+                "eye_state": "Open",
+                "face_count": 1,
+            },
+            {
+                "filename": "f2.jpg",
+                "subject_sharpness": 100.0,
+                "term_ss": 30.0,
+                "term_sv": 20.0,
+                "term_fc": 10.0,
+                "term_fs": 5.0,
+                "penalty_noise": 0.0,
+                "penalty_ue": 0.0,
+                "penalty_expr": 0.0,
+                "penalty_edit": 0.0,
+                "is_best_frame": "Yes",
+                "mean_brightness": 120.0,
+                "eye_state": "Open",
+                "face_count": 1,
+            },
+        ]
+        df = pd.DataFrame(data)
+        # For M5a (R=0.20): local median of [25, 100] is 62.5. 0.20 * 62.5 = 12.5. 25 > 12.5 -> not hard fail
+        _, c5a = run_model_m5a(df)
+        self.assertNotEqual(c5a[0], "REJECT")
+
+        # Test generic run_model_m5
+        _, c5_custom = run_model_m5(df, r=0.20)
+        self.assertEqual(c5a, c5_custom)
+
+        # For M5c (R=0.40): 0.40 * 62.5 = 25.0. 25.0 is not strictly < 25.0.
+        # But if raw_ss = 10:
+        df.loc[0, "subject_sharpness"] = 10.0
+        # local median is (10+100)/2 = 55. 0.30*55 = 16.5. 10 < 16.5 -> REJECT on M5b
+        _, c5b = run_model_m5b(df)
+        self.assertEqual(c5b[0], "REJECT")
+
+        # 10 < 0.40*55 = 22 -> REJECT on M5c
+        _, c5c = run_model_m5c(df)
+        self.assertEqual(c5c[0], "REJECT")
+
+    def test_parse_dataset_spec_with_spaces_and_quotes(self):
+        spec = '  "ATTIRE" : "/tmp/output attire show" : "test_datasets/Attire Show_my_keeps"  '
+        name, out_p, keeps_p = parse_dataset_spec(spec)
+        self.assertEqual(name, "ATTIRE")
+        self.assertEqual(out_p, Path("/tmp/output attire show"))
+        self.assertEqual(keeps_p, Path("test_datasets/Attire Show_my_keeps"))
 
 
 if __name__ == "__main__":

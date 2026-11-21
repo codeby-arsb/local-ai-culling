@@ -31,6 +31,9 @@ try:
         run_model_m2,
         run_model_m3,
         run_model_m4,
+        run_model_m5a,
+        run_model_m5b,
+        run_model_m5c,
     )
 except ImportError:
     from candidates import (  # type: ignore
@@ -43,6 +46,9 @@ except ImportError:
         run_model_m2,
         run_model_m3,
         run_model_m4,
+        run_model_m5a,
+        run_model_m5b,
+        run_model_m5c,
     )
 
 
@@ -464,6 +470,18 @@ def run_candidate_models_pipeline(df: pd.DataFrame) -> pd.DataFrame:
     df_out["m4_score"] = s4
     df_out["m4_class"] = c4
 
+    s5a, c5a = run_model_m5a(df_out)
+    df_out["m5a_score"] = s5a
+    df_out["m5a_class"] = c5a
+
+    s5b, c5b = run_model_m5b(df_out)
+    df_out["m5b_score"] = s5b
+    df_out["m5b_class"] = c5b
+
+    s5c, c5c = run_model_m5c(df_out)
+    df_out["m5c_score"] = s5c
+    df_out["m5c_class"] = c5c
+
     return df_out
 
 
@@ -472,7 +490,7 @@ def evaluate_dataset_candidates(
     split_idx: int,
 ) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """
-    Evaluates M0 through M4 across Whole, Tuning, and Holdout partitions.
+    Evaluates M0 through M5c across Whole, Tuning, and Holdout partitions.
     """
     tuning_df = df_enriched.iloc[:split_idx].copy()
     holdout_df = df_enriched.iloc[split_idx:].copy()
@@ -486,7 +504,7 @@ def evaluate_dataset_candidates(
     results: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for part_name, sub_df in partitions.items():
         results[part_name] = {}
-        for m in ["M0", "M1", "M2", "M3", "M4"]:
+        for m in ["M0", "M1", "M2", "M3", "M4", "M5a", "M5b", "M5c"]:
             score_col = f"{m.lower()}_score"
             class_col = f"{m.lower()}_class"
             results[part_name][m] = evaluate_model_metrics(sub_df, score_col, class_col)
@@ -595,12 +613,14 @@ def evaluate_dataset(
 
 def parse_dataset_spec(spec: str) -> Tuple[str, Path, Path]:
     """Parses a dataset specification in NAME:OUTPUT_DIR:KEEPS_DIR format."""
-    parts = spec.split(":")
+    parts = spec.strip().split(":")
     if len(parts) != 3:
         raise ValueError(
             f"Invalid dataset specification '{spec}'. Format must be NAME:OUTPUT_DIR:KEEPS_DIR"
         )
-    name, out_str, keeps_str = parts[0].strip(), parts[1].strip(), parts[2].strip()
+    name = parts[0].strip(' "\'')
+    out_str = parts[1].strip(' "\'')
+    keeps_str = parts[2].strip(' "\'')
     return name, Path(out_str), Path(keeps_str)
 
 
@@ -745,7 +765,7 @@ def main():
 
         for part_name, sub_df in comb_partitions.items():
             metrics_by_model = {}
-            for m in ["M0", "M1", "M2", "M3", "M4"]:
+            for m in ["M0", "M1", "M2", "M3", "M4", "M5a", "M5b", "M5c"]:
                 metrics_by_model[m] = evaluate_model_metrics(
                     sub_df, f"{m.lower()}_score", f"{m.lower()}_class"
                 )
