@@ -34,6 +34,13 @@ if __name__ == "__main__":
         default="output",
         help="Path to the output directory",
     )
+    parser.add_argument(
+        "--port",
+        "-p",
+        type=int,
+        default=8000,
+        help="Port to run the dashboard on (default: 8000)",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output)
@@ -44,4 +51,4 @@ if __name__ == "__main__":
         sys.exit(1)
 
     print("Starting Feedback Dashboard...")
-    run_server(output_dir=output_dir, port=5000)
+    run_server(output_dir=output_dir, port=args.port)

@@ -136,7 +136,7 @@ To review the results visually:
 ```bash
 python run_dashboard.py
 ```
-Open your browser to `http://localhost:5000`.
+Open your browser to `http://localhost:8000` (or specify a custom port with `--port`, e.g., `python run_dashboard.py --port 8080`).
 
 ---
 
