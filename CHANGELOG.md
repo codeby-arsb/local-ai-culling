@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **v2 Safe-Reject Classification**: Replaced heuristic scoring with binary `REJECT` / `REVIEW` outcomes driven by three objective rules: relative central-crop sharpness (`crop_sharpness < rules.sharpness_ratio * local_median`), extreme brightness (`< rules.brightness_min` or `> rules.brightness_max`), and single-face non-smiling closed eyes.
-- **High-Resolution Face & Blendshape Pipeline (`src/culler/ai/faces.py`)**: Replaced full-preview face detection with lazy-loaded OpenCV YuNet detection on orientation-corrected originals (capped at `faces.max_side`, cached previews for RAW) followed by upscaled MediaPipe FaceLandmarker crops and per-photo blendshape aggregations (`smile_mean`, `blink_max`, `jaw_open_mean`, `eye_squint_mean`, `gaze_offset_mean`, `brow_raise_mean`, single-face `eye_state`).
+- **v2 Safe-Reject Classification**: Replaced heuristic scoring with binary `REJECT` / `REVIEW` outcomes driven by three objective rules: relative central-crop sharpness (`crop_sharpness < rules.sharpness_ratio * local_median`), extreme brightness (`< rules.brightness_min` or `> rules.brightness_max`), and single-face non-smiling closed eyes (`eyes_closed` using `closed_mean_threshold: 0.6` and `closed_min_threshold: 0.5`).
+- **High-Resolution Face & Blendshape Pipeline (`src/culler/ai/faces.py`)**: Replaced full-preview face detection with lazy-loaded OpenCV YuNet detection on orientation-corrected originals (capped at `faces.max_side`, cached previews for RAW) followed by upscaled MediaPipe FaceLandmarker crops and per-photo blendshape aggregations (`smile_mean`, `blink_max`, `jaw_open_mean`, `eye_squint_mean`, `gaze_offset_mean`, `brow_raise_mean`, single-face `blink_left`/`blink_right`/`eye_state`).
 - **v2 Validation Harness & Tests**: Added `scripts/eval_v2_rules.py` and unit tests in `tests/test_v2_engine.py`.
 
 ### Changed

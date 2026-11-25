@@ -16,6 +16,7 @@ from culler.ai.classification import (
     classify_records,
 )
 from culler.ai.duplicates import group_duplicates
+from culler.ai.face_eye import eyes_closed
 from culler.ai.faces import detect_faces_yunet, process_faces
 from culler.ai.sharpness import compute_crop_sharpness, compute_mean_brightness
 from culler.engine.config import AppConfig
@@ -76,6 +77,8 @@ def _make_record(
     face_count=0,
     eye_state=None,
     smile_mean=None,
+    blink_left=None,
+    blink_right=None,
     capture_time=None,
 ) -> ImageRecord:
     return ImageRecord(
@@ -88,6 +91,8 @@ def _make_record(
         face_count=face_count,
         eye_state=eye_state,
         smile_mean=smile_mean,
+        blink_left=blink_left,
+        blink_right=blink_right,
     )
 
 
@@ -170,27 +175,43 @@ class TestV2Engine(unittest.TestCase):
         self.assertIn(REASON_WHITE, recs[1].classification_reasons)
         self.assertEqual(recs[2].classification, "REVIEW")
 
+    def test_eyes_closed_helper(self):
+        cfg = {"expression": {"closed_mean_threshold": 0.6, "closed_min_threshold": 0.5}}
+        # Both eyes high -> closed
+        self.assertTrue(eyes_closed(0.75, 0.80, cfg))
+        # Asymmetric blink with mean >= 0.6 and min >= 0.5 -> closed
+        self.assertTrue(eyes_closed(0.56, 0.76, cfg))
+        # One eye closed (0.85), other open (0.10) -> mean=0.475 < 0.6 & min=0.10 < 0.5 -> False
+        self.assertFalse(eyes_closed(0.85, 0.10, cfg))
+        # Mean >= 0.6 (0.625) but min < 0.5 (0.40) -> False
+        self.assertFalse(eyes_closed(0.85, 0.40, cfg))
+        # Missing values -> False
+        self.assertFalse(eyes_closed(None, 0.80, cfg))
+
     def test_closed_eyes_rule_single_vs_multiface_and_smile(self):
         recs = [
-            # Single face, Both Eyes Closed, smile < 0.4 -> REJECT
+            # Single face, eyes_closed True, smile < 0.4 -> REJECT
             _make_record(
                 "example_001.jpg",
                 face_count=1,
-                eye_state="Both Eyes Closed",
+                blink_left=0.58,
+                blink_right=0.83,
                 smile_mean=0.2,
             ),
-            # Single face, Both Eyes Closed, smile >= 0.4 -> REVIEW
+            # Single face, eyes_closed True, smile >= 0.4 -> REVIEW
             _make_record(
                 "example_002.jpg",
                 face_count=1,
-                eye_state="Both Eyes Closed",
+                blink_left=0.75,
+                blink_right=0.80,
                 smile_mean=0.5,
             ),
-            # Multi-face (2 faces), even with closed-eye blink -> never rejected for blinking -> REVIEW
+            # Multi-face (2 faces), never rejected for blinking -> REVIEW
             _make_record(
                 "example_003.jpg",
                 face_count=2,
-                eye_state="Both Eyes Closed",
+                blink_left=0.75,
+                blink_right=0.80,
                 smile_mean=0.1,
             ),
         ]
@@ -280,6 +301,8 @@ class TestV2Engine(unittest.TestCase):
             self.assertEqual(out.face_count, 1)
             self.assertTrue(out.has_face)
             self.assertEqual(out.eye_state, "Both Eyes Closed")
+            self.assertAlmostEqual(out.blink_left, 0.75)
+            self.assertAlmostEqual(out.blink_right, 0.80)
             self.assertAlmostEqual(out.smile_mean, 0.15)
             self.assertAlmostEqual(out.blink_max, 0.80)
             self.assertAlmostEqual(out.jaw_open_mean, 0.05)
@@ -307,6 +330,8 @@ class TestV2Engine(unittest.TestCase):
                 out2 = process_faces(rec2)
             self.assertEqual(out2.face_count, 2)
             self.assertIsNone(out2.eye_state)
+            self.assertIsNone(out2.blink_left)
+            self.assertIsNone(out2.blink_right)
             self.assertAlmostEqual(out2.smile_mean, 0.15)
 
     def test_group_duplicates_sets_burst_size_without_best_frame(self):

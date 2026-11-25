@@ -155,7 +155,8 @@ Runtime behavior is configured via `config.yml`. Legacy keys from v1 config file
   - `detector_score` (default: `0.7`): YuNet face confidence cutoff.
   - `max_side` (default: `3000`): Maximum image side (px) for YuNet inference before scaling detections back to original coordinates.
 - **`expression`**:
-  - `closed_threshold` (default: `0.6`): Blink score threshold above which eyes are classified as closed.
+  - `closed_threshold` (default: `0.6`): Blink score threshold used for single-face label metadata (`analyze_blendshapes`).
+  - `closed_mean_threshold` (default: `0.6`) & `closed_min_threshold` (default: `0.5`): Single-face closed-eyes reject rule thresholds (`mean(blink_left, blink_right) >= 0.6` and `min(blink_left, blink_right) >= 0.5`, with `smile < 0.4`).
   - `mid_blink_threshold` (default: `0.35`): Threshold above which eyes are flagged as Mid Blink.
   - `mid_blink_threshold_when_smiling` (default: `0.5`): Relaxed threshold when the subject is smiling (smile score > 0.4) to avoid penalizing natural laughter and squinting.
 - **`export.mode`**: Choose between `hardlink` (default, zero extra storage) or `copy`.

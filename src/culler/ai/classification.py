@@ -5,6 +5,7 @@ from typing import List, Optional
 
 import numpy as np
 
+from culler.ai.face_eye import eyes_closed
 from culler.engine.config import AppConfig
 from culler.engine.models import ClassificationType, ImageRecord
 
@@ -94,7 +95,7 @@ def classify_records(records: List[ImageRecord]) -> List[ImageRecord]:
         # Rule (c): single-face closed eyes (non-smiling)
         if (
             r.face_count == 1
-            and r.eye_state == "Both Eyes Closed"
+            and eyes_closed(r.blink_left, r.blink_right, AppConfig)
             and _is_finite(r.smile_mean)
             and float(r.smile_mean) < 0.4
         ):

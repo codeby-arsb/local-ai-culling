@@ -29,6 +29,8 @@ def export_metadata(records: List[ImageRecord], output_dir: str):
             "has_face": bool(record.has_face),
             "smile_mean": record.smile_mean,
             "blink_max": record.blink_max,
+            "blink_left": record.blink_left,
+            "blink_right": record.blink_right,
             "jaw_open_mean": record.jaw_open_mean,
             "eye_squint_mean": record.eye_squint_mean,
             "gaze_offset_mean": record.gaze_offset_mean,

@@ -71,6 +71,8 @@ class ImageRecord(BaseModel):
 
     smile_mean: Optional[float] = None
     blink_max: Optional[float] = None
+    blink_left: Optional[float] = None
+    blink_right: Optional[float] = None
     jaw_open_mean: Optional[float] = None
     eye_squint_mean: Optional[float] = None
     gaze_offset_mean: Optional[float] = None

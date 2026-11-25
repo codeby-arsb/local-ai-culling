@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from culler.ai.face_eye import analyze_blendshapes, get_face_landmarker
+from culler.ai.face_eye import eyes_closed as eyes_closed
 from culler.engine.config import AppConfig
 from culler.engine.models import ImageRecord
 
@@ -255,6 +256,8 @@ def _reset_face_summary(record: ImageRecord) -> None:
     record.largest_face_ratio = None
     record.smile_mean = None
     record.blink_max = None
+    record.blink_left = None
+    record.blink_right = None
     record.jaw_open_mean = None
     record.eye_squint_mean = None
     record.gaze_offset_mean = None
@@ -402,9 +405,11 @@ def process_faces(record: ImageRecord) -> ImageRecord:
             np.mean([m["brow_raise"] for m in landmark_metrics])
         )
 
-        # Single-face photos populate record-level eye_state for blinking reject rule
+        # Single-face photos populate record-level eye_state and left/right blinks
         if record.face_count == 1:
             primary_m = landmark_metrics[0]
+            record.blink_left = float(primary_m["blink_left"])
+            record.blink_right = float(primary_m["blink_right"])
             record.eye_state = primary_m["eye_state"]
             record.eye_state_score = primary_m["eye_score"]
             record.expression_type = primary_m["expression_type"]

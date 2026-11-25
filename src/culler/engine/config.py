@@ -22,6 +22,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "expression": {
         "closed_threshold": 0.6,
+        "closed_mean_threshold": 0.6,
+        "closed_min_threshold": 0.5,
         "mid_blink_threshold": 0.35,
         "mid_blink_threshold_when_smiling": 0.5,
     },
