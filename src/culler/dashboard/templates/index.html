@@ -168,7 +168,7 @@
                 </div>
                 <div style="margin-bottom: 10px;">
                     <div style="font-weight: bold; color: #aaa; margin-bottom: 5px; font-size: 0.85em; text-transform: uppercase;">Scene</div>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-subjects" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Subjects</label>
+                    <label style="display:none;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-subjects" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Subjects</label>
                     <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Focus</label>
                     <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Exposure</label>
                 </div>
@@ -348,8 +348,6 @@
             images.forEach((img, idx) => {
                 const div = document.createElement('div');
                 div.className = 'thumb-item' + (idx === currentIndex ? ' selected' : '');
-                const burstFilter = document.getElementById('filter-burst').value;
-                if (burstFilter !== 'ALL' && (img.is_best_frame === 'Yes' || img.is_best_frame === true)) div.classList.add('winner');
                 div.id = 'thumb-' + idx;
                 
                 const imgEl = document.createElement('img');
@@ -421,7 +419,7 @@
             
             burstImages.forEach(bImg => {
                 const div = document.createElement('div');
-                div.className = 'burst-thumb' + ((bImg.is_best_frame === 'Yes' || bImg.is_best_frame === true) ? ' winner' : '');
+                div.className = 'burst-thumb';
                 
                 // If it's the current image, give it a blue outline independent of the winner border
                 if (bImg.filename === currentImg.filename) {
@@ -540,14 +538,6 @@
             updateBurstCounter();
             currentIndex = 0;
             if (images.length > 0) {
-                // If a specific burst is selected, try to find the winner
-                if (burstFilter !== 'ALL') {
-                    const winnerIdx = images.findIndex(img => img.is_best_frame === 'Yes' || img.is_best_frame === true);
-                    if (winnerIdx !== -1) {
-                        currentIndex = winnerIdx;
-                    }
-                }
-                
                 viewer.style.display = 'flex';
                 if (viewMode === 'single') {
                     loadImage(currentIndex);
@@ -566,7 +556,7 @@
                 viewer.style.display = 'none';
                 svgLayer.style.display = 'none';
                 document.getElementById('ai-class').innerText = "---";
-                document.getElementById('ai-confidence').style.display = 'none';
+                document.getElementById('confidence-row').style.display = 'none';
                 if (viewMode !== 'single') renderBrowserGrid();
             }
             updateProgress();

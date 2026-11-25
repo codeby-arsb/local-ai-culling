@@ -1,8 +1,8 @@
 # Local AI Culling
 
-Local AI Culling is an open-source, cross-platform, privacy-first AI-assisted image culling application built specifically for professional photographers. It analyzes your raw photo shoots, groups bursts, detects duplicates, evaluates technical quality (focus, noise, expressions, experimental horizon tilt), and automatically organizes your images into `KEEP`, `REVIEW`, and `REJECT` folders so you can immediately begin editing your best work in Adobe Lightroom or your preferred editor.
+Local AI Culling is an open-source, cross-platform, privacy-first AI-assisted image culling application built specifically for photographers. It analyzes your shoots, groups bursts, detects duplicates, evaluates objective defect checks (relative central-crop blur, extreme under/overexposure, and single-face closed eyes), and separates clear defects into `REJECT` while leaving candidate photos in `REVIEW` for your final selection in Adobe Lightroom, the local dashboard, or your preferred editor.
 
-The pipeline runs fully offline on your own local hardware after an initial one-time download of two model files (`yolov8n.pt` and `face_landmarker.task`), ensuring total client privacy and eliminating subscription fees.
+The pipeline runs fully offline on your own local hardware after an initial one-time download of two permissive-licensed face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`), ensuring total client privacy and eliminating subscription fees.
 
 ## Platform & Hardware Support
 
@@ -18,16 +18,13 @@ Local AI Culling is engineered with a single, unified codebase that runs seamles
 
 ## Features
 
-- **Duplicate Detection**: Groups visually identical photos taken moments apart.
-- **Burst Detection & Ranking**: Identifies high-speed bursts and automatically selects the single best frame.
-- **Intelligent Classification**: Sorts images into `KEEP`, `REVIEW`, and `REJECT` based on rule-based quality evaluation.
-- **Expression Intelligence**: Understands facial semantics (e.g., closed eyes, blinking, awkward mouth shapes) to avoid penalizing natural smiles and laughing while flagging ruined shots.
-- **Image Editability Engine**: Simulates shadow and highlight recovery on the raw preview to estimate real-world editability (penalizing noise and color degradation).
-- **Scene Intelligence**: Detects environmental and subject context (e.g., weddings, portraits, low-light).
-- **Horizon Tilt Check (Experimental)**: Evaluates horizontal horizon alignment; defaults to a neutral score when no horizon is detected and does not affect KEEP/REVIEW/REJECT decisions.
-- **Photographer Feedback Dashboard**: A local web interface to review decisions and understand exactly *why* the AI made a decision.
-- **Hardlink Export Engine**: Instantly creates organized output folders using zero-byte storage hardlinks across Windows drives and POSIX filesystem devices. The original files are never duplicated or modified.
-- **Explainable Decisions**: Transparent scoring. No black-box AI magic—you can see exactly why a photo was rejected.
+- **Duplicate & Burst Grouping**: Groups visually similar photos taken within 10 seconds into burst stacks (`Duplicate Group`, `Burst Size`) for fast side-by-side review in the dashboard.
+- **Safe Defect Rejection (`REJECT` / `REVIEW`)**: Never discards borderline or stylistic shots using hard-coded technical scores. Only rejects clear defects: frames much softer than neighbouring shots in the central 50% crop, nearly black or nearly white frames, and single-face non-smiling closed eyes. Automated `KEEP` and automated best-frame selection are intentionally not used.
+- **High-Resolution Face & Expression Analysis**: Uses OpenCV YuNet face detection on orientation-corrected originals (or cached RAW previews) paired with upscaled MediaPipe FaceLandmarker blendshapes (`smile_mean`, `blink_max`, `jaw_open_mean`, `eye_squint_mean`, `gaze_offset_mean`, `brow_raise_mean`) to protect natural smiles and group shots from false blink rejects.
+- **Image Editability Engine**: Simulates shadow and highlight recovery on the preview and surfaces editability metadata in the export/dashboard.
+- **Photographer Feedback Dashboard**: A local web interface with burst strips, keyboard culling shortcuts (`K` / `V` / `R` / `A`), and Scene Intelligence face overlays to inspect why a photo was flagged.
+- **Hardlink Export Engine**: Instantly creates organized output folders (`KEEP/`, `REVIEW/`, `REJECT/`) using zero-byte storage hardlinks across Windows drives and POSIX filesystem devices. The original files are never duplicated or modified.
+- **Explainable Decisions**: Every `REJECT` photo includes a plain-language reason (`Much softer than neighbouring shots`, `Nearly black frame`, `Nearly white frame`, `Eyes closed`).
 
 ## Screenshot Gallery
 
@@ -65,22 +62,13 @@ Local AI Culling operates as a highly modular pipeline.
 
 ```mermaid
 graph TD
-    A[Image Ingestion] --> B[Technical Analysis]
-    B --> C[Duplicate Detection]
-    C --> D[Burst Ranking]
-    D --> E[Classification]
-    E --> F[Scene Intelligence]
+    A[Image Ingestion] --> B[Preview & Crop Quality]
+    B --> C[YuNet + MediaPipe Faces]
+    C --> D[Duplicate & Burst Grouping]
+    D --> E[Safe-Reject Rules]
+    E --> F[Metadata & Profiling]
     F --> G[Export Engine]
     G --> H[Feedback Dashboard]
-    
-    subgraph TA [Technical Analysis]
-    B1(Blur & Focus)
-    B2(Horizon Tilt - Experimental)
-    B3(Subject Quality)
-    B4(Face & Eye State)
-    B5(Editability Engine)
-    end
-    B -.-> TA
 ```
 
 ### Session Management
@@ -117,8 +105,8 @@ The dashboard includes an automated Session Management engine. When the pipeline
 
 4. **Model Placement:**
    Models will download automatically on first run into `models/`. For a fully offline workflow from the start, manually download and place the required model files into the `models/` directory (or the project root):
-   - `models/yolov8n.pt` (Ultralytics YOLOv8 nano model)
-   - `models/face_landmarker.task` (MediaPipe FaceLandmarker model; download from `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`)
+   - `models/face_detection_yunet_2023mar.onnx` (OpenCV Zoo YuNet face detector, MIT; download from `https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx`)
+   - `models/face_landmarker.task` (MediaPipe FaceLandmarker model, Apache-2.0; download from `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`)
 
 ## Usage
 
@@ -128,7 +116,7 @@ Run the culling engine on a folder of photographs:
 ```bash
 python main.py -i path/to/your/photos -o output
 ```
-This will analyze the photos and create the final `KEEP`, `REVIEW`, and `REJECT` folders via hardlinks.
+This will analyze the photos and separate clear defects into `REJECT` while placing the rest in `REVIEW` (`KEEP` remains empty until you pick images in the dashboard).
 
 ### 2. Launching the Dashboard
 To review the results visually:
@@ -142,32 +130,36 @@ Open your browser to `http://localhost:8000` (or specify a custom port with `--p
 
 ## Project Structure
 
-- `src/culler/ai/`: Core AI and scoring models (blur, composition, face/eye, editability, duplicate detection).
+- `src/culler/ai/`: Core AI and culling modules (`sharpness`, `faces`, `face_eye` blendshapes, `editability`, `duplicates`, `classification`, plus inactive v1 scoring modules).
 - `src/culler/engine/`: System engine (pipeline orchestration, configuration loading, caching).
 - `src/culler/engine/io/`: File ingestion, JSON/CSV exports, visual export, and preview generation.
 - `src/culler/engine/analysis/`: Profiling and metadata utilities.
 - `src/culler/dashboard/`: Local web dashboard interface (`feedback_server.py`) and HTML templates.
 - `tests/`: Smoke tests and module linkage tests.
 - `docs/`: System documentation, phase plans, and architectural walk-throughs.
-- `models/`: Directory for required machine learning weights (`.pt`, `.task`).
+- `models/`: Directory for required machine learning weights (`.onnx`, `.task`).
 - `output/`: Default directory for hardlinked output and runtime metadata.
 
 ---
 
 ## Configuration
 
-Runtime behavior is configured via `config.yml`.
-
-> **Note on Classification Scoring**: The core classification scoring thresholds (REJECT below 40.0, KEEP at 60.0 and above) and penalty weights are currently hard-coded in `src/culler/ai/classification.py`. Full user-customizable scoring weights and thresholds are planned for v1.1.
+Runtime behavior is configured via `config.yml`. Legacy keys from v1 config files (such as `confidence:`) are tolerated and ignored without error.
 
 ### Configurable Settings (`config.yml`):
+- **`rules`**:
+  - `sharpness_ratio` (default: `0.30`): Reject photos whose central-crop sharpness is below this fraction of the local capture-order median.
+  - `sharpness_window` (default: `41`): Capture-ordered neighbourhood size (20 before and 20 after, including the photo itself).
+  - `brightness_min` (default: `12`) / `brightness_max` (default: `245`): Reject nearly black or nearly white frames.
+- **`faces`**:
+  - `detector_score` (default: `0.7`): YuNet face confidence cutoff.
+  - `max_side` (default: `3000`): Maximum image side (px) for YuNet inference before scaling detections back to original coordinates.
 - **`expression`**:
-  - `closed_threshold` (default: 0.6): Blink score threshold above which eyes are classified as closed.
-  - `mid_blink_threshold` (default: 0.35): Threshold above which eyes are flagged as Mid Blink.
-  - `mid_blink_threshold_when_smiling` (default: 0.5): Relaxed threshold when the subject is smiling (smile score > 0.4) to avoid penalizing natural laughter and squinting.
-- **`confidence`**: Sigmoid calibration parameters (`midpoint_keep: 60`, `midpoint_reject: 40`, `steepness: 0.11`, `burst_cap: 55`).
+  - `closed_threshold` (default: `0.6`): Blink score threshold above which eyes are classified as closed.
+  - `mid_blink_threshold` (default: `0.35`): Threshold above which eyes are flagged as Mid Blink.
+  - `mid_blink_threshold_when_smiling` (default: `0.5`): Relaxed threshold when the subject is smiling (smile score > 0.4) to avoid penalizing natural laughter and squinting.
 - **`export.mode`**: Choose between `hardlink` (default, zero extra storage) or `copy`.
-- **`modules`**: Toggles for enabling/disabling individual analysis modules (`confidence_engine`, `eye_state`, `semantic_composition`).
+- **`modules`**: Toggle for enabling/disabling `eye_state`.
 
 ---
 

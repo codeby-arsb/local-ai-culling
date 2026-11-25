@@ -25,7 +25,7 @@ class FeedbackRecord(BaseModel):
     override_direction: str = None
     reason_category: str = None
     additional_notes: str = None
-    classification_score: float
+    classification_score: float = 0.0
     review_time_ms: float = 0.0
 
 
@@ -60,11 +60,9 @@ def get_images():
     column_mapping = {
         "Filename": "filename",
         "Decision": "classification",
-        "Classification Score": "classification_score",
-        "Confidence": "confidence_score",
         "Editability": "editability_score",
         "Duplicate Group": "duplicate_group_id",
-        "Best Frame": "is_best_frame",
+        "Burst Size": "burst_size",
     }
     df = df.rename(columns=lambda c: column_mapping.get(c, c))
 

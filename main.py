@@ -1,4 +1,8 @@
+import argparse
+import json
+import logging
 import sys
+import time
 from pathlib import Path
 
 # Add src to path
@@ -6,19 +10,18 @@ src_path = str(Path(__file__).parent / "src")
 if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
-import argparse  # noqa: E402
-import logging  # noqa: E402
-from culler.engine.pipeline import Pipeline  # noqa: E402
+from culler.ai.classification import classify_records  # noqa: E402
+from culler.ai.duplicates import group_duplicates  # noqa: E402
+from culler.ai.editability import editability_analysis_module  # noqa: E402
+from culler.ai.faces import faces_analysis_module  # noqa: E402
+from culler.ai.sharpness import preview_quality_module  # noqa: E402
+from culler.engine.analysis.metadata import export_metadata  # noqa: E402
+from culler.engine.cache import CacheManager  # noqa: E402
 from culler.engine.config import AppConfig  # noqa: E402
+from culler.engine.io.export import run_final_export  # noqa: E402
 from culler.engine.io.ingestion import ingest_folder  # noqa: E402
 from culler.engine.io.preview import preview_generation_module  # noqa: E402
-from culler.ai.blur import blur_analysis_module  # noqa: E402
-from culler.ai.exposure import exposure_analysis_module  # noqa: E402
-from culler.ai.noise import noise_analysis_module  # noqa: E402
-from culler.ai.subject import subject_analysis_module  # noqa: E402
-from culler.ai.face_eye import face_eye_analysis_module  # noqa: E402
-from culler.ai.composition import composition_analysis_module  # noqa: E402
-from culler.ai.editability import editability_analysis_module  # noqa: E402
+from culler.engine.pipeline import Pipeline  # noqa: E402
 
 
 def setup_logging():
@@ -31,7 +34,7 @@ def setup_logging():
 
 def print_banner():
     try:
-        with open(Path(__file__).parent / "VERSION", "r") as f:
+        with open(Path(__file__).parent / "VERSION", "r", encoding="utf-8") as f:
             version = f.read().strip()
     except FileNotFoundError:
         version = "Unknown"
@@ -49,7 +52,7 @@ def main():
     AppConfig.load("config.yml")
 
     parser = argparse.ArgumentParser(
-        description="Local AI Photographer Assistant (Version 1)"
+        description="Local AI Photographer Assistant (v2 Engine)"
     )
     parser.add_argument(
         "--input",
@@ -81,79 +84,88 @@ def main():
         sys.exit(1)
 
     output_path.mkdir(parents=True, exist_ok=True)
-
-    # Create the cache directory for the extracted preview JPEGs
     cache_dir = output_path / ".internal" / "previews"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    logger.info("Starting photo analysis")
+    logger.info("Starting photo analysis (v2 engine)")
     logger.info(f"Input: {input_path}")
     logger.info(f"Output: {output_path}")
 
-    # Initialize pipeline
-    pipeline = Pipeline()
+    total_start = time.perf_counter()
+    stage_timings = {}
 
-    # Add Phase 2 modules
-    pipeline.add_module(preview_generation_module(cache_dir))
-
-    # Add Phase 3 modules
-    pipeline.add_module(blur_analysis_module())
-    pipeline.add_module(exposure_analysis_module())
-    pipeline.add_module(noise_analysis_module())
-
-    # Phase 6C module
-    pipeline.add_module(editability_analysis_module())
-
-    # Phase 4 modules
-    pipeline.add_module(subject_analysis_module())
-    pipeline.add_module(face_eye_analysis_module())
-    pipeline.add_module(composition_analysis_module())
-
-    # Run Ingestion
+    t0 = time.perf_counter()
     records = ingest_folder(input_path)
+    stage_timings["Ingestion"] = time.perf_counter() - t0
     logger.info(f"Initiated processing for {len(records)} records.")
 
-    # Run pipeline
+    pipeline = Pipeline()
+    pipeline.add_module(preview_generation_module(cache_dir))
+    pipeline.add_module(preview_quality_module())
+    pipeline.add_module(editability_analysis_module())
+    pipeline.add_module(faces_analysis_module())
+
+    t0 = time.perf_counter()
     processed_records = pipeline.process_batch(records)
+    stage_timings["PipelineBatchTotal"] = time.perf_counter() - t0
+    for mod_name, mod_dt in pipeline.module_timings.items():
+        stage_timings[mod_name] = mod_dt
 
-    # Phase 5A: Duplicate Grouping
-    from culler.ai.duplicates import group_duplicates, rank_burst_groups
-
+    t0 = time.perf_counter()
     processed_records = group_duplicates(processed_records)
+    stage_timings["DuplicateDetection"] = time.perf_counter() - t0
 
-    # Phase 5A.6: Best Frame Selection
-    processed_records = rank_burst_groups(processed_records)
-
-    # Phase 5B: Rule-Based Classification
-    from culler.ai.classification import classify_records
-
+    t0 = time.perf_counter()
     processed_records = classify_records(processed_records)
+    stage_timings["Classification"] = time.perf_counter() - t0
 
-    # Preview Cache Management
-    from culler.engine.cache import CacheManager
-
+    t0 = time.perf_counter()
     CacheManager(cache_dir, max_size_mb=500.0).enforce_limits()
+    stage_timings["CacheManagement"] = time.perf_counter() - t0
 
-    from culler.engine.analysis.metadata import export_metadata
-
+    t0 = time.perf_counter()
     logger.info("Generating Scene Intelligence metadata...")
-    export_metadata(processed_records, output_path)
+    export_metadata(processed_records, str(output_path))
+    stage_timings["MetadataExport"] = time.perf_counter() - t0
 
-    # Phase 4.5: Profiler & Output Generation
     if args.profile:
         from culler.engine.analysis.profiler import generate_profiling_report
-
-        generate_profiling_report(processed_records, output_path)
-
-        # Phase 5C: Visual Export Validation
         from culler.engine.io.visual_export import generate_visual_exports
 
+        t0 = time.perf_counter()
+        generate_profiling_report(processed_records, output_path)
+        stage_timings["ProfilingReport"] = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
         generate_visual_exports(processed_records, output_path)
+        stage_timings["VisualExport"] = time.perf_counter() - t0
 
-    # Phase 7: Final Export Engine
-    from culler.engine.io.export import run_final_export
-
+    t0 = time.perf_counter()
     run_final_export(processed_records, output_path)
+    stage_timings["FinalExport"] = time.perf_counter() - t0
+
+    total_elapsed = time.perf_counter() - total_start
+    stage_timings["Total"] = total_elapsed
+
+    n_photos = max(1, len(processed_records))
+    logger.info(
+        f"Stage timings ({len(processed_records)} photos, total {total_elapsed:.2f}s, {total_elapsed / n_photos:.3f}s/photo):"
+    )
+    for stage, sec in stage_timings.items():
+        logger.info(f"  {stage}: {sec:.3f}s ({sec / n_photos:.4f}s/photo)")
+
+    if args.profile:
+        timing_path = output_path / "profiling" / "timings.json"
+        timing_payload = {
+            "num_photos": len(processed_records),
+            "stages_sec": stage_timings,
+            "stages_sec_per_photo": {
+                k: v / n_photos for k, v in stage_timings.items()
+            },
+        }
+        timing_path.write_text(
+            json.dumps(timing_payload, indent=2), encoding="utf-8"
+        )
 
     logger.info("Analysis complete.")
 

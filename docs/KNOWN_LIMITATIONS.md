@@ -28,5 +28,11 @@ This document outlines the current known limitations, intentionally postponed fe
 
 ## 6. Intentionally Postponed Features
 - Lightroom Classic Plugin integration.
-- Custom threshold tuning UI sliders (scoring thresholds such as KEEP >= 60 and REJECT < 40, as well as scoring weights, are currently hard-coded in `classification.py`; customizable scoring configuration is planned for v1.1).
+- Custom threshold tuning UI sliders.
 - Video file culling.
+
+## 7. v2.0 Engine Limitations & Design Boundaries
+- **Central Subject Assumption (`crop_sharpness`)**: Relative sharpness comparison uses the central 50% crop of the preview. Off-center subjects placed near the extreme edges of a frame (with blurred central backgrounds) may be misread by the centre-crop blur check.
+- **Single-Face Blink Reject Rule**: Closed-eyes rejection intentionally applies only when `face_count == 1` (and non-smiling `smile_mean < 0.4`). Group photos with 2 or more detected faces are never auto-rejected for blinking so candid multi-person moments are preserved.
+- **Validation Evidence Scope**: The v2 thresholds (`rules.sharpness_ratio = 0.30`, `rules.sharpness_window = 41`, `faces.detector_score = 0.7`) were validated on two real portrait/event shoots (345 total photos, 80 photographer keeps). Performance on other genres (wildlife, sports, astrophotography) has not been formally benchmarked yet.
+- **Best-Frame Selection Removed**: Automated burst ranking and `KEEP` selection were removed in v2 because evaluation against real photographer selections showed technical burst-ranking heuristics performed no better than random chance. Bursts remain grouped for human selection in the dashboard.

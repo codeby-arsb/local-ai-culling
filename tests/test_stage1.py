@@ -1,7 +1,7 @@
 import unittest
 from culler.engine.models import ImageRecord
 from culler.ai.face_eye import analyze_blendshapes, _landmarker
-from culler.ai.subject import _yolo_model
+from culler.ai.faces import _face_detector
 
 
 class FakeBlendshape:
@@ -12,9 +12,9 @@ class FakeBlendshape:
 
 class TestStage1Fixes(unittest.TestCase):
     def test_lazy_loading_import(self):
-        """Verify that importing face_eye and subject does not load models immediately."""
+        """Verify that importing face_eye and faces does not load models immediately."""
         self.assertIsNone(_landmarker)
-        self.assertIsNone(_yolo_model)
+        self.assertIsNone(_face_detector)
 
     def test_analyze_blendshapes_open_eyes(self):
         blendshapes = [
