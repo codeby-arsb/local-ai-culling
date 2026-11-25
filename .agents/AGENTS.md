@@ -14,3 +14,10 @@ Do not perform any further repository restructuring, architectural refactoring, 
 - Avoid adding features simply because they seem interesting. Every future feature should solve a real problem encountered during actual use.
 
 Version 1.0 is considered feature complete. Treat this repository as a maintained software product.
+
+## Git policy
+- Commit when a piece of work is complete or at the end of a stage, not continuously.
+- Push branches automatically with `git push -u origin <branch>`; push main directly when a task says to.
+- Never create pull requests; never use force-push or rewrite pushed history.
+- If a push is rejected or needs credentials, stop and report the exact error.
+- Before pushing a branch, block only if the branch itself adds or modifies a file over 1 MB, any image/csv/npy/npz/onnx/task/pt file, or any file containing "/Users/"; files already on origin/main do not block a push.
