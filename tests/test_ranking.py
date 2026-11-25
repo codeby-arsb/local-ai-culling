@@ -115,9 +115,40 @@ class TestRankingModule(unittest.TestCase):
             self.assertTrue(bool(by_fn.loc[f"example_{i:03d}.jpg", "in_pick_burst"]))
         for i in range(16, 44):
             self.assertFalse(bool(by_fn.loc[f"example_{i:03d}.jpg", "in_pick_burst"]))
-        # Picks have NA rank, non-picks are ranked 1..(44-8)
+        # Picks and REJECT rows have NA rank; REVIEW non-picks (35 rows: idx 0..42 except 8 picks) are ranked 1..35
         non_pick_ranks = ranked["rank"].dropna().tolist()
-        self.assertEqual(non_pick_ranks, list(range(1, 37)))
+        self.assertEqual(non_pick_ranks, list(range(1, 36)))
+        # Last row is the REJECT photo with NA rank and a finite score
+        self.assertEqual(ranked.iloc[-1]["filename"], "example_043.jpg")
+        self.assertTrue(pd.isna(ranked.iloc[-1]["rank"]))
+        self.assertFalse(pd.isna(ranked.iloc[-1]["score"]))
+
+    def test_reject_photos_unranked_and_after_review(self):
+        df = _make_synthetic_df(n=45)
+        df.loc[[18, 22, 44], "classification"] = "REJECT"
+        # Pick 8 REVIEW photos from grp_0..grp_7
+        picks = [f"example_{i:03d}.jpg" for i in range(0, 16, 2)]
+        ranked, _ = rank_photos(
+            df, picks=picks, burst_ids=df["duplicate_group_id"], min_picks=8
+        )
+        cls_map = dict(zip(df["filename"], df["classification"]))
+        ranked["classification"] = ranked["filename"].map(cls_map)
+
+        # REVIEW photos must appear before all REJECT photos
+        seen_reject = False
+        for _, r in ranked.iterrows():
+            if r["classification"] == "REJECT":
+                seen_reject = True
+                self.assertTrue(pd.isna(r["rank"]))
+                self.assertFalse(pd.isna(r["score"]))
+            else:
+                self.assertFalse(seen_reject, "REVIEW row found after REJECT row")
+
+        # Pick burst-mates (odd 1..15) are REVIEW and stay ranked with in_pick_burst=True
+        by_fn = ranked.set_index("filename")
+        for i in range(1, 16, 2):
+            self.assertFalse(pd.isna(by_fn.loc[f"example_{i:03d}.jpg", "rank"]))
+            self.assertTrue(bool(by_fn.loc[f"example_{i:03d}.jpg", "in_pick_burst"]))
 
     def test_missing_values_and_determinism(self):
         df = _make_synthetic_df(n=45)
@@ -158,10 +189,13 @@ class TestRankingModule(unittest.TestCase):
                 list(rows[0].keys()),
                 ["filename", "rank", "score", "classification", "in_pick_burst"],
             )
-            # Verify REJECT photo remains present with classification REJECT
+            # Verify REJECT photo remains present at the end with classification REJECT and empty rank
             rej_rows = [r for r in rows if r["filename"] == "example_039.jpg"]
             self.assertEqual(len(rej_rows), 1)
             self.assertEqual(rej_rows[0]["classification"], "REJECT")
+            self.assertEqual(rej_rows[0]["rank"], "")
+            self.assertNotEqual(rej_rows[0]["score"], "")
+            self.assertEqual(rows[-1]["filename"], "example_039.jpg")
 
             # Also verify metadata fallback (without classification.csv)
             (out_dir / "classification.csv").unlink()

@@ -247,13 +247,20 @@ def serve_image(filename: str, mode: str = Query("original")):
             if (preview_dir / filename).exists():
                 return FileResponse(preview_dir / filename)
 
-    # 2. Try visual export folders (if --profile was used)
+    # 2. For original-mode non-RAW requests, serve hardlinked original exports first
+    if mode != "preview" and not is_raw:
+        for folder in ["KEEP", "REVIEW", "REJECT"]:
+            path = Path(_OUTPUT_DIR) / folder / filename
+            if path.exists():
+                return FileResponse(path)
+
+    # 3. Try visual export folders (if --profile was used)
     for folder in ["keep_preview", "review_preview", "reject_preview"]:
         path = Path(_OUTPUT_DIR) / folder / filename
         if path.exists():
             return FileResponse(path)
 
-    # 3. Try hardlinked final export folders
+    # 4. Fallback to hardlinked final export folders
     for folder in ["KEEP", "REVIEW", "REJECT"]:
         path = Path(_OUTPUT_DIR) / folder / filename
         if path.exists():

@@ -135,7 +135,7 @@ python -m culler.ranking --output output --picks picks.txt --out output/ranking.
 
 - `picks.txt` is a plain text file with one filename per line.
 - Requires at least **8 picks** (**16 recommended**) and at least **20 non-burst-mate negative photos**.
-- **Reorders only, never rejects**: photos flagged `REJECT` keep their `REJECT` classification in `ranking.csv` while `REVIEW` photos are ordered by similarity to your picks.
+- **Reorders only, never rejects**: `rank` covers `REVIEW` photos only (`1` = most like the picks). `ranking.csv` lists `REVIEW` photos in rank order first, followed by `REJECT` photos (which keep a score and their `REJECT` classification, with an empty `rank`). Non-pick photos sharing a burst with a pick remain ranked and retain `in_pick_burst = True`.
 - **Honest results from two shoots**:
   - On one shoot (`42` keeps), about half of the remaining keeps landed in the top 30% of the ranking after 8 to 16 picks (chance would be 30%).
   - On the second shoot (`38` keeps), there was no clear gain over a simple sharpness baseline.

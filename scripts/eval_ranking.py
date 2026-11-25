@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Regression check for culler.ranking against Stage 3e 'favourites-from-anywhere' numbers.
+Reports both all non-pick photos (unchanged Stage 3e protocol) and REVIEW-only non-pick photos.
 """
 
 from __future__ import annotations
@@ -43,7 +44,6 @@ def load_dataset(output_dir: Path, keeps_dir: Path) -> pd.DataFrame:
     keep_names = {p.name for p in keeps_dir.iterdir() if p.is_file()}
     df["is_keep"] = df["filename"].astype(str).isin(keep_names).astype(int)
     df["duplicate_group_id"] = df["duplicate_group_id"].fillna("").astype(str)
-    # classification.csv from v2 is already in capture order; keep deterministic ordering
     return df.reset_index(drop=True)
 
 
@@ -94,6 +94,19 @@ def make_fav_from_anywhere_split(
     }
 
 
+def _auc_and_recall30(y_true: np.ndarray, scores: np.ndarray) -> tuple[float, float]:
+    auc = float(roc_auc_score(y_true, scores))
+    n = len(y_true)
+    n_keeps = int(np.sum(y_true))
+    order = np.argsort(-scores, kind="mergesort")
+    ranks = np.empty(n, dtype=int)
+    ranks[order] = np.arange(n)
+    top30_k = max(1, int(round(0.30 * n)))
+    k_in_30 = int(np.sum(y_true[ranks < top30_k]))
+    r30 = float(k_in_30 / n_keeps) if n_keeps > 0 else 0.0
+    return auc, r30
+
+
 def evaluate_protocol(
     feat_df: pd.DataFrame,
     dataset_name: str,
@@ -104,10 +117,18 @@ def evaluate_protocol(
     if "has_face" in X_all.columns:
         X_all["has_face"] = X_all["has_face"].astype(float)
 
+    cls_all = (
+        feat_df["classification"].astype(str).values
+        if "classification" in feat_df.columns
+        else np.array(["REVIEW"] * len(feat_df))
+    )
+
     rows: List[Dict[str, Any]] = []
     for k in ks:
-        aucs: List[float] = []
-        r30s: List[float] = []
+        aucs_all: List[float] = []
+        r30s_all: List[float] = []
+        aucs_rev: List[float] = []
+        r30s_rev: List[float] = []
         valid_seeds = 0
 
         for sd in seeds:
@@ -121,7 +142,6 @@ def evaluate_protocol(
 
             y_np = feat_df.iloc[np_idx]["is_keep"].values
             n_np = len(np_idx)
-            n_rem_keeps = int(np.sum(y_np))
 
             X_picks = X_all.iloc[picks]
             y_picks = np.ones(len(picks), dtype=int)
@@ -138,16 +158,16 @@ def evaluate_protocol(
                 model = fit_model(X_tr, y_tr)
                 oof_scores[te_pos] = model.score(X_np.iloc[te_pos])
 
-            auc = float(roc_auc_score(y_np, oof_scores))
-            order = np.argsort(-oof_scores, kind="mergesort")
-            ranks = np.empty(n_np, dtype=int)
-            ranks[order] = np.arange(n_np)
-            top30_k = max(1, int(round(0.30 * n_np)))
-            k_in_30 = int(np.sum(y_np[ranks < top30_k]))
-            r30 = float(k_in_30 / n_rem_keeps) if n_rem_keeps > 0 else 0.0
+            auc_a, r30_a = _auc_and_recall30(y_np, oof_scores)
+            aucs_all.append(auc_a)
+            r30s_all.append(r30_a)
 
-            aucs.append(auc)
-            r30s.append(r30)
+            rev_mask = cls_all[np_idx] == "REVIEW"
+            y_rev = y_np[rev_mask]
+            if len(np.unique(y_rev)) >= 2:
+                auc_r, r30_r = _auc_and_recall30(y_rev, oof_scores[rev_mask])
+                aucs_rev.append(auc_r)
+                r30s_rev.append(r30_r)
 
         exp = EXPECTED_STAGE3E.get((dataset_name, k), {})
         rows.append(
@@ -155,11 +175,16 @@ def evaluate_protocol(
                 "dataset": dataset_name,
                 "k": k,
                 "valid_seeds": valid_seeds,
-                "auc_mean": float(np.mean(aucs)) if aucs else float("nan"),
-                "auc_std": float(np.std(aucs)) if aucs else float("nan"),
-                "share_auc_gt_05": float(np.mean([a > 0.5 for a in aucs])) if aucs else 0.0,
-                "r30_mean": float(np.mean(r30s)) if r30s else float("nan"),
-                "r30_std": float(np.std(r30s)) if r30s else float("nan"),
+                "auc_mean": float(np.mean(aucs_all)) if aucs_all else float("nan"),
+                "auc_std": float(np.std(aucs_all)) if aucs_all else float("nan"),
+                "share_auc_gt_05": float(np.mean([a > 0.5 for a in aucs_all])) if aucs_all else 0.0,
+                "r30_mean": float(np.mean(r30s_all)) if r30s_all else float("nan"),
+                "r30_std": float(np.std(r30s_all)) if r30s_all else float("nan"),
+                "review_auc_mean": float(np.mean(aucs_rev)) if aucs_rev else float("nan"),
+                "review_auc_std": float(np.std(aucs_rev)) if aucs_rev else float("nan"),
+                "review_share_auc_gt_05": float(np.mean([a > 0.5 for a in aucs_rev])) if aucs_rev else 0.0,
+                "review_r30_mean": float(np.mean(r30s_rev)) if r30s_rev else float("nan"),
+                "review_r30_std": float(np.std(r30s_rev)) if r30s_rev else float("nan"),
                 "exp_auc": exp.get("auc_mean"),
                 "exp_r30": exp.get("r30_mean"),
             }
@@ -189,10 +214,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     print(
-        "| Dataset | K | Seeds | AUC Mean ± SD | Exp AUC (Δ) | Share >0.5 | R@30% Mean ± SD | Exp R@30% (Δ) |"
+        "| Dataset | K | Seeds | All Non-Pick AUC | Exp AUC (Δ) | Share >0.5 | All R@30% | Exp R@30% (Δ) | REVIEW-Only AUC | REVIEW Share >0.5 | REVIEW R@30% |"
     )
     print(
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
     )
     for r in all_rows:
         d_auc = (r["auc_mean"] - r["exp_auc"]) if r["exp_auc"] is not None else 0.0
@@ -203,7 +228,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"{r['exp_auc']:.3f} ({d_auc:+.3f}) | "
             f"{r['share_auc_gt_05']:.0%} | "
             f"{r['r30_mean']:.3f} ± {r['r30_std']:.3f} | "
-            f"{r['exp_r30']:.3f} ({d_r30:+.3f}) |"
+            f"{r['exp_r30']:.3f} ({d_r30:+.3f}) | "
+            f"{r['review_auc_mean']:.3f} ± {r['review_auc_std']:.3f} | "
+            f"{r['review_share_auc_gt_05']:.0%} | "
+            f"{r['review_r30_mean']:.3f} ± {r['review_r30_std']:.3f} |"
         )
 
     if args.json_out:

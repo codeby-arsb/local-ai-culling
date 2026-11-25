@@ -213,14 +213,23 @@ def rank_photos(
     model = fit_model(X_train, y_train, feature_names=FEATURE_NAMES, c=0.1, random_state=0)
     scores = model.score(X_all)
 
-    # Rank non-picks descending by score (stable tie-breaker on original index)
-    non_pick_indices = np.where(~is_pick)[0]
-    sorted_non_picks = sorted(
-        non_pick_indices, key=lambda idx: (-float(scores[idx]), int(idx))
+    # Rank REVIEW non-picks descending by score; REJECT photos keep scores but get empty rank
+    if "classification" in df.columns:
+        cls_vals = df["classification"].astype(str).to_numpy()
+        is_reject = cls_vals == "REJECT"
+        is_review = cls_vals == "REVIEW"
+        is_rankable = (~is_pick) & is_review
+    else:
+        is_reject = np.zeros(len(df), dtype=bool)
+        is_rankable = ~is_pick
+
+    rankable_indices = np.where(is_rankable)[0]
+    sorted_rankable = sorted(
+        rankable_indices, key=lambda idx: (-float(scores[idx]), int(idx))
     )
 
     ranks = pd.Series([pd.NA] * len(df), dtype="Int64")
-    for rank_num, idx in enumerate(sorted_non_picks, start=1):
+    for rank_num, idx in enumerate(sorted_rankable, start=1):
         ranks.iloc[int(idx)] = rank_num
 
     result = pd.DataFrame(
@@ -232,12 +241,13 @@ def rank_photos(
         }
     )
 
-    # Order output with ranked non-picks first (1..M), followed by picks
-    result["_is_pick"] = is_pick
+    # Order output: REVIEW (ranked non-picks 1..M, then any unranked picks) first, then REJECT
+    tier = np.where(is_reject, 2, np.where(is_pick, 1, 0))
+    result["_tier"] = tier
     result["_score_sort"] = -result["score"]
     result = (
-        result.sort_values(by=["_is_pick", "_score_sort"], kind="mergesort")
-        .drop(columns=["_is_pick", "_score_sort"])
+        result.sort_values(by=["_tier", "_score_sort"], kind="mergesort")
+        .drop(columns=["_tier", "_score_sort"])
         .reset_index(drop=True)
     )
 
