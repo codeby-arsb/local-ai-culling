@@ -284,47 +284,15 @@ class TestStage3Models(unittest.TestCase):
 
             (keeps_dir / "img_1.jpg").touch()
 
-            df_comp = pd.DataFrame([
-                {
-                    "filename": "img_1.jpg",
-                    "subject_sharpness": 100.0,
-                    "term_ss": 30.0,
-                    "term_sv": 20.0,
-                    "term_fc": 10.0,
-                    "term_fs": 5.0,
-                    "penalty_noise": 0.0,
-                    "penalty_ue": 0.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 0.0,
-                    "final_score": 65.0,
-                    "classification": "KEEP",
-                    "is_best_frame": "Yes",
-                    "mean_brightness": 120.0,
-                    "eye_state": "Open",
-                    "face_count": 1,
-                    "duplicate_group_id": "g1",
-                },
-                {
-                    "filename": "img_2.jpg",
-                    "subject_sharpness": 50.0,
-                    "term_ss": 15.0,
-                    "term_sv": 10.0,
-                    "term_fc": 0.0,
-                    "term_fs": 0.0,
-                    "penalty_noise": 0.0,
-                    "penalty_ue": 0.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 0.0,
-                    "final_score": 25.0,
-                    "classification": "REVIEW",
-                    "is_best_frame": "Yes",
-                    "mean_brightness": 120.0,
-                    "eye_state": "Open",
-                    "face_count": 0,
-                    "duplicate_group_id": "g2",
-                },
-            ])
-            df_comp.to_csv(out_dir / "eval_components.csv", index=False)
+            (out_dir / "profiling").mkdir(parents=True, exist_ok=True)
+            pd.DataFrame([
+                {"filename": "img_1.jpg", "subject_sharpness": 100.0, "face_sharpness": 50.0, "luminance_noise": 0.0, "subject_visibility_score": 0.67, "duplicate_group_id": "g1"},
+                {"filename": "img_2.jpg", "subject_sharpness": 50.0, "face_sharpness": 0.0, "luminance_noise": 0.0, "subject_visibility_score": 0.33, "duplicate_group_id": "g2"},
+            ]).to_csv(out_dir / "profiling" / "manual_review.csv", index=False)
+            pd.DataFrame([
+                {"filename": "img_1.jpg", "classification": "KEEP", "classification_score": 65.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g1", "number_of_faces": 1},
+                {"filename": "img_2.jpg", "classification": "REVIEW", "classification_score": 25.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g2", "number_of_faces": 0},
+            ]).to_csv(out_dir / "classification.csv", index=False)
 
             df_exp, cand_metrics, _ = evaluate_dataset(
                 output_dir=out_dir,

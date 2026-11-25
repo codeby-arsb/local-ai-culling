@@ -22,13 +22,17 @@ def compute_local_percentiles(
     Percentiles are in range [0.0, 100.0].
     """
     n = len(values)
-    percentiles = np.zeros(n, dtype=float)
+    percentiles = np.full(n, np.nan, dtype=float)
 
     for i in range(n):
+        if np.isnan(values[i]):
+            continue
         start = max(0, i - window_before)
         end = min(n, i + window_after + 1)
         local_window = values[start:end]
-        percentiles[i] = float(percentileofscore(local_window, values[i], kind="weak"))
+        valid = local_window[~np.isnan(local_window)]
+        if len(valid) > 0:
+            percentiles[i] = float(percentileofscore(valid, values[i], kind="weak"))
 
     return percentiles
 
@@ -36,9 +40,13 @@ def compute_local_percentiles(
 def compute_whole_percentiles(values: np.ndarray) -> np.ndarray:
     """Computes the percentile of each value within the entire array [0.0, 100.0]."""
     n = len(values)
-    percentiles = np.zeros(n, dtype=float)
+    percentiles = np.full(n, np.nan, dtype=float)
+    valid = values[~np.isnan(values)]
+    if len(valid) == 0:
+        return percentiles
     for i in range(n):
-        percentiles[i] = float(percentileofscore(values, values[i], kind="weak"))
+        if not np.isnan(values[i]):
+            percentiles[i] = float(percentileofscore(valid, values[i], kind="weak"))
     return percentiles
 
 
@@ -268,7 +276,7 @@ def run_model_m3(
       0.45 * (percentile of photo's raw subject sharpness within WHOLE dataset, 0 to 100)
     """
     n = len(df)
-    term_ss = 0.45 * whole_ss_pct
+    term_ss = 0.45 * np.nan_to_num(whole_ss_pct, nan=0.0)
 
     term_sv = df.get("term_sv", df.get("subject_visibility_score", pd.Series(0.0, index=df.index)) * 30.0).values
     term_fc = df.get("term_fc", df.get("face_confidence", pd.Series(0.0, index=df.index)) * 15.0).values
@@ -313,7 +321,7 @@ def run_model_m4(
     Also uses local-percentile for hard-fail sharpness rule (< 5.0).
     """
     n = len(df)
-    term_ss = 0.45 * local_ss_pct
+    term_ss = 0.45 * np.nan_to_num(local_ss_pct, nan=0.0)
 
     term_sv = df.get("term_sv", df.get("subject_visibility_score", pd.Series(0.0, index=df.index)) * 30.0).values
     term_fc = df.get("term_fc", df.get("face_confidence", pd.Series(0.0, index=df.index)) * 15.0).values

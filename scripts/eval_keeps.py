@@ -12,11 +12,14 @@ Supports:
 """
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import cv2
+import numpy as np
 import pandas as pd
 
 # Support importing candidates module whether executed as script or imported as package
@@ -198,76 +201,150 @@ def find_burst_split_boundary(
     return split_idx, desc
 
 
-def load_components_dataframe(output_dir: Path) -> pd.DataFrame:
-    """Loads or generates score components from pipeline output directory."""
-    df: Optional[pd.DataFrame] = None
+def build_components_from_profile(output_dir: Path) -> pd.DataFrame:
+    """
+    Builds exact score components from `main.py --profile` outputs:
+      - profiling/manual_review.csv
+      - classification.csv
+      - final_export.csv (optional, for Eye State / Best Frame)
+      - .internal/metadata/*.json (optional, for face_count / face_confidence)
+      - .internal/previews/*.jpg (optional, for mean_brightness)
+    Raises FileNotFoundError if profile files are missing.
+    """
+    manual_csv = output_dir / "profiling" / "manual_review.csv"
+    class_csv = output_dir / "classification.csv"
+    if not manual_csv.exists() or not class_csv.exists():
+        raise FileNotFoundError(
+            f"Missing required main.py --profile outputs in '{output_dir}': "
+            f"expected '{manual_csv}' and '{class_csv}'. Run main.py with --profile first."
+        )
 
-    candidates = [
-        output_dir / "eval_components.csv",
-        output_dir / "scoring_components.csv",
-        Path("/tmp/df_diag.csv"),
-    ]
-    for c in candidates:
-        if c.exists():
-            df = pd.read_csv(c)
-            break
+    df_m = pd.read_csv(manual_csv, dtype={"duplicate_group_id": str})
+    df_c = pd.read_csv(class_csv, dtype={"duplicate_group_id": str})
+    drop_cols = [c for c in ["duplicate_group_id"] if c in df_m.columns]
+    df = df_c.merge(df_m.drop(columns=drop_cols), on="filename", how="left")
 
     export_csv = output_dir / "final_export.csv"
-    df_exp = pd.read_csv(export_csv) if export_csv.exists() else None
+    exp_map = (
+        pd.read_csv(export_csv, dtype={"Duplicate Group": str}).set_index("Filename")
+        if export_csv.exists()
+        else None
+    )
 
-    if df is None:
-        if df_exp is not None:
-            df = pd.DataFrame()
-            df["filename"] = df_exp["Filename"]
-            df["classification"] = df_exp["Decision"]
-            df["classification_score"] = df_exp["Classification Score"].fillna(0.0)
-            df["is_best_frame"] = df_exp["Best Frame"].fillna("Yes")
-            df["duplicate_group_id"] = df_exp["Duplicate Group"].fillna("")
-            df["burst_size"] = 1
-            df["term_ss"] = 0.0
-            df["term_sv"] = 0.0
-            df["term_fc"] = 0.0
-            df["term_fs"] = 0.0
-            df["penalty_noise"] = 0.0
-            df["penalty_ue"] = 0.0
-            df["penalty_expr"] = 0.0
-            df["penalty_edit"] = 0.0
-            df["subject_sharpness"] = 50.0
-        else:
-            raise FileNotFoundError(
-                f"Could not find valid pipeline evaluation files in '{output_dir}'. "
-                "Expected 'eval_components.csv' or 'final_export.csv'."
+    prev_dir = output_dir / ".internal" / "previews"
+    meta_dir = output_dir / ".internal" / "metadata"
+
+    rows: List[Dict[str, Any]] = []
+    for _, r in df.iterrows():
+        fn = str(r["filename"])
+        stem = Path(fn).stem
+
+        mean_br = 100.0
+        if prev_dir.exists():
+            prevs = sorted(prev_dir.glob(f"{stem}_*.jpg"))
+            if prevs:
+                gray = cv2.imread(str(prevs[-1]), cv2.IMREAD_GRAYSCALE)
+                if gray is not None:
+                    mean_br = float(gray.mean())
+
+        fc_count = int(r.get("number_of_faces", 0) or 0) if pd.notna(r.get("number_of_faces")) else 0
+        fc_conf = 0.0
+        mp_json = meta_dir / f"{fn}.json"
+        if mp_json.exists():
+            meta = json.loads(mp_json.read_text())
+            faces = meta.get("faces", [])
+            fc_count = len(faces)
+            fc_conf = float(faces[0].get("confidence", 0.0)) if faces else 0.0
+
+        eye_state = ""
+        is_best = "Yes" if bool(r.get("is_best_frame", True)) else "No"
+        if exp_map is not None and fn in exp_map.index:
+            es_val = exp_map.loc[fn, "Eye State"]
+            eye_state = "" if pd.isna(es_val) else str(es_val)
+            bf_val = exp_map.loc[fn, "Best Frame"]
+            if pd.notna(bf_val):
+                is_best = str(bf_val)
+
+        ss = float(r["subject_sharpness"]) if pd.notna(r.get("subject_sharpness")) else float("nan")
+        ss_calc = 0.0 if np.isnan(ss) else ss
+        sv = float(r["subject_visibility_score"]) if pd.notna(r.get("subject_visibility_score")) else 0.0
+        fs = float(r["face_sharpness"]) if pd.notna(r.get("face_sharpness")) else 0.0
+        ln = float(r["luminance_noise"]) if pd.notna(r.get("luminance_noise")) else 0.0
+        edit_s = float(r["editability_score"]) if pd.notna(r.get("editability_score")) else 85.0
+
+        term_ss = min(ss_calc, 150.0) * 0.3
+        term_sv = sv * 30.0
+        term_fc = fc_conf * 15.0
+        term_fs = min(fs, 100.0) * 0.1
+        pen_noise = ln * 3.0
+        pen_edit = (max(0.0, 85.0 - edit_s) ** 1.2) * 0.15
+
+        pen_expr = 0.0
+        if eye_state == "Both Eyes Closed":
+            pen_expr += 15.0
+        elif eye_state == "One Eye Closed":
+            pen_expr += 10.0
+        elif eye_state == "Mid Blink":
+            pen_expr += 20.0
+        etype = str(r.get("expression_type", ""))
+        if etype == "Unknown":
+            pen_expr += 2.0
+        elif etype == "Mouth Open":
+            pen_expr += 5.0
+        fvs = r.get("face_visibility_score")
+        if pd.notna(fvs):
+            if float(fvs) < 70.0:
+                pen_expr += 10.0
+            elif float(fvs) < 90.0:
+                pen_expr += 5.0
+
+        c_score = float(r["classification_score"]) if pd.notna(r.get("classification_score")) else 0.0
+        pen_ue = max(0.0, (term_ss + term_sv + term_fc + term_fs - pen_noise - pen_expr - pen_edit) - c_score)
+
+        rows.append({
+            "filename": fn,
+            "classification": str(r["classification"]),
+            "classification_score": c_score,
+            "final_score": c_score,
+            "term_ss": term_ss,
+            "term_sv": term_sv,
+            "term_fc": term_fc,
+            "term_fs": term_fs,
+            "penalty_noise": pen_noise,
+            "penalty_ue": round(pen_ue, 4),
+            "penalty_expr": pen_expr,
+            "penalty_edit": round(pen_edit, 4),
+            "is_best_frame": is_best,
+            "subject_sharpness": ss,
+            "face_sharpness": fs,
+            "luminance_noise": ln,
+            "subject_visibility_score": sv,
+            "editability_score": edit_s,
+            "face_count": fc_count,
+            "face_confidence": fc_conf,
+            "eye_state": eye_state,
+            "duplicate_group_id": str(r.get("duplicate_group_id", "") or ""),
+            "mean_brightness": mean_br,
+            "average_brightness": mean_br,
+        })
+
+    return pd.DataFrame(rows)
+
+
+def load_components_dataframe(output_dir: Path) -> pd.DataFrame:
+    """
+    Loads score components built strictly from `main.py --profile` outputs.
+    Errors if required profile files are missing or if subject_sharpness is constant.
+    """
+    df = build_components_from_profile(output_dir)
+
+    if len(df) > 1:
+        n_unique_ss = int(df["subject_sharpness"].nunique(dropna=True))
+        if n_unique_ss <= 1:
+            raise ValueError(
+                f"subject_sharpness is constant across dataset in '{output_dir}' "
+                f"(unique non-NaN count = {n_unique_ss})."
             )
-
-    # Normalize column names
-    if "final_score" in df.columns and "classification_score" not in df.columns:
-        df["classification_score"] = df["final_score"]
-
-    if "duplicate_group_id" not in df.columns:
-        if df_exp is not None and "Duplicate Group" in df_exp.columns:
-            dup_map = dict(zip(df_exp["Filename"], df_exp["Duplicate Group"].fillna("")))
-            df["duplicate_group_id"] = df["filename"].map(dup_map).fillna("")
-        else:
-            df["duplicate_group_id"] = ""
-
-    if "eye_state" not in df.columns:
-        if df_exp is not None and "Eye State" in df_exp.columns:
-            eye_map = dict(zip(df_exp["Filename"], df_exp["Eye State"].fillna("")))
-            df["eye_state"] = df["filename"].map(eye_map).fillna("")
-        else:
-            df["eye_state"] = ""
-
-    if "mean_brightness" not in df.columns:
-        if "average_brightness" in df.columns:
-            df["mean_brightness"] = df["average_brightness"]
-        else:
-            df["mean_brightness"] = 100.0
-
-    if "face_count" not in df.columns:
-        if "face_confidence" in df.columns:
-            df["face_count"] = df["face_confidence"].apply(lambda fc: 1 if fc > 0 else 0)
-        else:
-            df["face_count"] = 0
 
     return df
 

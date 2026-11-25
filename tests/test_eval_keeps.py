@@ -97,74 +97,22 @@ class TestEvalKeepsHarness(unittest.TestCase):
             (keeps_dir / "img_1.jpg").touch()
             (keeps_dir / "img_3.jpg").touch()
 
-            # Create fake eval_components.csv (4 photos)
-            df_components = pd.DataFrame([
-                {
-                    "filename": "img_1.jpg",
-                    "term_ss": 45.0,
-                    "term_sv": 25.0,
-                    "term_fc": 10.0,
-                    "term_fs": 5.0,
-                    "penalty_noise": 5.0,
-                    "penalty_ue": 2.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 3.0,
-                    "final_score": 75.0,
-                    "classification": "KEEP",
-                    "subject_sharpness": 100.0,
-                    "is_best_frame": "Yes",
-                    "duplicate_group_id": "g1",
-                },
-                {
-                    "filename": "img_2.jpg",
-                    "term_ss": 40.0,
-                    "term_sv": 20.0,
-                    "term_fc": 0.0,
-                    "term_fs": 0.0,
-                    "penalty_noise": 5.0,
-                    "penalty_ue": 5.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 5.0,
-                    "final_score": 45.0,
-                    "classification": "REVIEW",
-                    "subject_sharpness": 60.0,
-                    "is_best_frame": "Yes",
-                    "duplicate_group_id": "g2",
-                },
-                {
-                    "filename": "img_3.jpg",
-                    "term_ss": 30.0,
-                    "term_sv": 15.0,
-                    "term_fc": 0.0,
-                    "term_fs": 0.0,
-                    "penalty_noise": 5.0,
-                    "penalty_ue": 8.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 20.0,
-                    "final_score": 12.0,
-                    "classification": "REJECT",
-                    "subject_sharpness": 40.0,
-                    "is_best_frame": "Yes",
-                    "duplicate_group_id": "g3",
-                },
-                {
-                    "filename": "img_4.jpg",
-                    "term_ss": 20.0,
-                    "term_sv": 10.0,
-                    "term_fc": 0.0,
-                    "term_fs": 0.0,
-                    "penalty_noise": 5.0,
-                    "penalty_ue": 10.0,
-                    "penalty_expr": 0.0,
-                    "penalty_edit": 25.0,
-                    "final_score": -10.0,
-                    "classification": "REJECT",
-                    "subject_sharpness": 20.0,
-                    "is_best_frame": "Yes",
-                    "duplicate_group_id": "g4",
-                },
+            # Create fake profile files (4 photos)
+            (out_dir / "profiling").mkdir(parents=True, exist_ok=True)
+            df_manual = pd.DataFrame([
+                {"filename": "img_1.jpg", "subject_sharpness": 100.0, "face_sharpness": 0.0, "luminance_noise": 0.0, "subject_visibility_score": 1.0, "duplicate_group_id": "g1"},
+                {"filename": "img_2.jpg", "subject_sharpness": 60.0, "face_sharpness": 0.0, "luminance_noise": 0.0, "subject_visibility_score": 0.9, "duplicate_group_id": "g2"},
+                {"filename": "img_3.jpg", "subject_sharpness": 40.0, "face_sharpness": 0.0, "luminance_noise": 0.0, "subject_visibility_score": 0.5, "duplicate_group_id": "g3"},
+                {"filename": "img_4.jpg", "subject_sharpness": 20.0, "face_sharpness": 0.0, "luminance_noise": 0.0, "subject_visibility_score": 0.2, "duplicate_group_id": "g4"},
             ])
-            df_components.to_csv(out_dir / "eval_components.csv", index=False)
+            df_manual.to_csv(out_dir / "profiling" / "manual_review.csv", index=False)
+            df_class = pd.DataFrame([
+                {"filename": "img_1.jpg", "classification": "KEEP", "classification_score": 60.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g1", "number_of_faces": 1},
+                {"filename": "img_2.jpg", "classification": "REVIEW", "classification_score": 45.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g2", "number_of_faces": 0},
+                {"filename": "img_3.jpg", "classification": "REJECT", "classification_score": 27.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g3", "number_of_faces": 0},
+                {"filename": "img_4.jpg", "classification": "REJECT", "classification_score": 12.0, "editability_score": 85.0, "is_best_frame": True, "duplicate_group_id": "g4", "number_of_faces": 0},
+            ])
+            df_class.to_csv(out_dir / "classification.csv", index=False)
 
             csv_out = tmp_path / "per_photo.csv"
             df_exp, metrics, split_desc = evaluate_dataset(
