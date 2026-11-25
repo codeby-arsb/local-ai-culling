@@ -126,6 +126,21 @@ python run_dashboard.py
 ```
 Open your browser to `http://localhost:8000` (or specify a custom port with `--port`, e.g., `python run_dashboard.py --port 8080`).
 
+### 3. Rank by your favourites (experimental)
+After reviewing a shoot, you can train a lightweight per-shoot linear model on a few of your picks to bring similar `REVIEW` photos toward the top:
+
+```bash
+python -m culler.ranking --output output --picks picks.txt --out output/ranking.csv
+```
+
+- `picks.txt` is a plain text file with one filename per line.
+- Requires at least **8 picks** (**16 recommended**) and at least **20 non-burst-mate negative photos**.
+- **Reorders only, never rejects**: photos flagged `REJECT` keep their `REJECT` classification in `ranking.csv` while `REVIEW` photos are ordered by similarity to your picks.
+- **Honest results from two shoots**:
+  - On one shoot (`42` keeps), about half of the remaining keeps landed in the top 30% of the ranking after 8 to 16 picks (chance would be 30%).
+  - On the second shoot (`38` keeps), there was no clear gain over a simple sharpness baseline.
+  - Automated best-frame selection inside a burst performed no better than random chance and has been removed.
+
 ---
 
 ## Project Structure

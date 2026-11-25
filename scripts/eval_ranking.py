@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""
+Regression check for culler.ranking against Stage 3e 'favourites-from-anywhere' numbers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from culler.ranking.__main__ import load_pipeline_features  # noqa: E402
+from culler.ranking.personalize import FEATURE_NAMES, fit_model  # noqa: E402
+from scripts.taste_experiment import get_5_fold_boundaries  # noqa: E402
+
+EXPECTED_STAGE3E = {
+    ("SAM", 8): {"auc_mean": 0.647, "r30_mean": 0.510},
+    ("SAM", 16): {"auc_mean": 0.697, "r30_mean": 0.573},
+    ("ATTIRE", 8): {"auc_mean": 0.569, "r30_mean": 0.345},
+    ("ATTIRE", 16): {"auc_mean": 0.580, "r30_mean": 0.355},
+}
+
+
+def natural_filename_key(fn: str):
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", fn or "")]
+
+
+def load_dataset(output_dir: Path, keeps_dir: Path) -> pd.DataFrame:
+    df = load_pipeline_features(output_dir).copy()
+    keep_names = {p.name for p in keeps_dir.iterdir() if p.is_file()}
+    df["is_keep"] = df["filename"].astype(str).isin(keep_names).astype(int)
+    df["duplicate_group_id"] = df["duplicate_group_id"].fillna("").astype(str)
+    # classification.csv from v2 is already in capture order; keep deterministic ordering
+    return df.reset_index(drop=True)
+
+
+def make_fav_from_anywhere_split(
+    feat_df: pd.DataFrame,
+    k: int,
+    seed: int,
+) -> Optional[Dict[str, Any]]:
+    is_keep = feat_df["is_keep"].values
+    keep_indices = np.where(is_keep == 1)[0]
+    if len(keep_indices) <= k:
+        return None
+
+    rng = np.random.RandomState(seed)
+    picks = np.sort(rng.choice(keep_indices, size=k, replace=False))
+    pick_set = set(int(i) for i in picks)
+    pick_gids = {
+        str(feat_df.iloc[i]["duplicate_group_id"])
+        for i in picks
+        if str(feat_df.iloc[i]["duplicate_group_id"]) != ""
+    }
+
+    non_pick_indices: List[int] = []
+    for idx in range(len(feat_df)):
+        if idx in pick_set:
+            continue
+        gid = str(feat_df.iloc[idx]["duplicate_group_id"])
+        if gid and gid in pick_gids:
+            continue
+        non_pick_indices.append(idx)
+
+    if len(non_pick_indices) < 10:
+        return None
+
+    np_df = feat_df.iloc[non_pick_indices].reset_index(drop=True)
+    if int(np_df["is_keep"].sum()) == 0 or int((np_df["is_keep"] == 0).sum()) == 0:
+        return None
+
+    try:
+        bounds = get_5_fold_boundaries(np_df, group_col="duplicate_group_id")
+    except ValueError:
+        return None
+
+    return {
+        "picks": picks,
+        "non_pick_indices": np.array(non_pick_indices, dtype=int),
+        "fold_bounds": bounds,
+    }
+
+
+def evaluate_protocol(
+    feat_df: pd.DataFrame,
+    dataset_name: str,
+    ks: List[int],
+    seeds: List[int],
+) -> List[Dict[str, Any]]:
+    X_all = feat_df[FEATURE_NAMES].copy()
+    if "has_face" in X_all.columns:
+        X_all["has_face"] = X_all["has_face"].astype(float)
+
+    rows: List[Dict[str, Any]] = []
+    for k in ks:
+        aucs: List[float] = []
+        r30s: List[float] = []
+        valid_seeds = 0
+
+        for sd in seeds:
+            split = make_fav_from_anywhere_split(feat_df, k=k, seed=sd)
+            if split is None:
+                continue
+            valid_seeds += 1
+            picks = split["picks"]
+            np_idx = split["non_pick_indices"]
+            bounds = split["fold_bounds"]
+
+            y_np = feat_df.iloc[np_idx]["is_keep"].values
+            n_np = len(np_idx)
+            n_rem_keeps = int(np.sum(y_np))
+
+            X_picks = X_all.iloc[picks]
+            y_picks = np.ones(len(picks), dtype=int)
+            X_np = X_all.iloc[np_idx].reset_index(drop=True)
+            oof_scores = np.zeros(n_np, dtype=float)
+
+            for f_i in range(5):
+                te_pos = list(range(bounds[f_i], bounds[f_i + 1]))
+                tr_pos = [p for p in range(n_np) if p < bounds[f_i] or p >= bounds[f_i + 1]]
+
+                X_tr = pd.concat([X_picks, X_np.iloc[tr_pos]], ignore_index=True)
+                y_tr = np.concatenate([y_picks, np.zeros(len(tr_pos), dtype=int)])
+
+                model = fit_model(X_tr, y_tr)
+                oof_scores[te_pos] = model.score(X_np.iloc[te_pos])
+
+            auc = float(roc_auc_score(y_np, oof_scores))
+            order = np.argsort(-oof_scores, kind="mergesort")
+            ranks = np.empty(n_np, dtype=int)
+            ranks[order] = np.arange(n_np)
+            top30_k = max(1, int(round(0.30 * n_np)))
+            k_in_30 = int(np.sum(y_np[ranks < top30_k]))
+            r30 = float(k_in_30 / n_rem_keeps) if n_rem_keeps > 0 else 0.0
+
+            aucs.append(auc)
+            r30s.append(r30)
+
+        exp = EXPECTED_STAGE3E.get((dataset_name, k), {})
+        rows.append(
+            {
+                "dataset": dataset_name,
+                "k": k,
+                "valid_seeds": valid_seeds,
+                "auc_mean": float(np.mean(aucs)) if aucs else float("nan"),
+                "auc_std": float(np.std(aucs)) if aucs else float("nan"),
+                "share_auc_gt_05": float(np.mean([a > 0.5 for a in aucs])) if aucs else 0.0,
+                "r30_mean": float(np.mean(r30s)) if r30s else float("nan"),
+                "r30_std": float(np.std(r30s)) if r30s else float("nan"),
+                "exp_auc": exp.get("auc_mean"),
+                "exp_r30": exp.get("r30_mean"),
+            }
+        )
+    return rows
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    home_demo = Path.home() / "Desktop" / "culling_v2_demo"
+    parser = argparse.ArgumentParser(
+        description="Regression check for culler.ranking on v2 demo outputs."
+    )
+    parser.add_argument("--sam-output", default=str(home_demo / "SAM"))
+    parser.add_argument("--sam-keeps", default="test_datasets/SAM_my_keeps")
+    parser.add_argument("--attire-output", default=str(home_demo / "ATTIRE"))
+    parser.add_argument("--attire-keeps", default="test_datasets/Attire Show_my_keeps")
+    parser.add_argument("--json-out", default=None)
+    args = parser.parse_args(argv)
+
+    sam_df = load_dataset(Path(args.sam_output), Path(args.sam_keeps))
+    att_df = load_dataset(Path(args.attire_output), Path(args.attire_keeps))
+
+    seeds = list(range(20))
+    ks = [8, 16]
+    all_rows = evaluate_protocol(sam_df, "SAM", ks, seeds) + evaluate_protocol(
+        att_df, "ATTIRE", ks, seeds
+    )
+
+    print(
+        "| Dataset | K | Seeds | AUC Mean ± SD | Exp AUC (Δ) | Share >0.5 | R@30% Mean ± SD | Exp R@30% (Δ) |"
+    )
+    print(
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
+    )
+    for r in all_rows:
+        d_auc = (r["auc_mean"] - r["exp_auc"]) if r["exp_auc"] is not None else 0.0
+        d_r30 = (r["r30_mean"] - r["exp_r30"]) if r["exp_r30"] is not None else 0.0
+        print(
+            f"| {r['dataset']} | {r['k']} | {r['valid_seeds']} | "
+            f"{r['auc_mean']:.3f} ± {r['auc_std']:.3f} | "
+            f"{r['exp_auc']:.3f} ({d_auc:+.3f}) | "
+            f"{r['share_auc_gt_05']:.0%} | "
+            f"{r['r30_mean']:.3f} ± {r['r30_std']:.3f} | "
+            f"{r['exp_r30']:.3f} ({d_r30:+.3f}) |"
+        )
+
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(all_rows, indent=2), encoding="utf-8")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
