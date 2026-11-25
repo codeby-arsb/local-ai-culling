@@ -27,6 +27,8 @@ cache/*
 test_datasets/
 
 # Logs
+logs/*
+!logs/.gitkeep
 *.log
 
 # Environment variables
@@ -41,6 +43,20 @@ photographer_feedback.csv
 feedback_summary.csv
 metadata/
 
+# Contact Sheets & Embeddings
+contact_sheets/
+culling_contact_sheets/
+*contact_sheet*.jpg
+*contact_sheet*.jpeg
+*contact_sheet*.png
+*.npy
+*.npz
+
 # Models
 *.pt
 *.task
+*.onnx
+models/*.pt
+models/*.task
+models/*.onnx
+!models/.gitkeep

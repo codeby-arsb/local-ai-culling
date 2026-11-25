@@ -1,59 +1,83 @@
 import cv2
 import logging
-import os
+from pathlib import Path
+from typing import Optional
 import urllib.request
 import mediapipe as mp
+from culler.engine.config import AppConfig
 from culler.engine.models import ImageRecord
 
 logger = logging.getLogger(__name__)
 
-# Ensure FaceLandmarker model is downloaded
-model_path = "face_landmarker.task"
-if not os.path.exists(model_path):
-    logger.info("Downloading MediaPipe Face Landmarker model...")
+_landmarker = None
+
+
+def _resolve_face_landmarker_path() -> Optional[Path]:
+    p_models = Path("models") / "face_landmarker.task"
+    if p_models.exists():
+        return p_models
+    p_root = Path("face_landmarker.task")
+    if p_root.exists():
+        return p_root
+
+    p_models.parent.mkdir(parents=True, exist_ok=True)
+    logger.info(
+        "MediaPipe Face Landmarker model not found in models/ or root. "
+        "Downloading to models/face_landmarker.task for facial and expression analysis..."
+    )
     url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
     try:
-        urllib.request.urlretrieve(url, model_path)
+        urllib.request.urlretrieve(url, str(p_models))
+        return p_models
     except Exception as e:
-        logger.error(f"Failed to download Face Landmarker model: {e}")
+        logger.error(
+            f"Failed to download Face Landmarker model: {e}. Skipping face/eye analysis."
+        )
+        return None
 
-try:
-    BaseOptions = mp.tasks.BaseOptions
-    FaceLandmarker = mp.tasks.vision.FaceLandmarker
-    FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
-    VisionRunningMode = mp.tasks.vision.RunningMode
 
-    options = FaceLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=model_path),
-        running_mode=VisionRunningMode.IMAGE,
-        num_faces=5,
-        output_face_blendshapes=True,
-    )
-    landmarker = FaceLandmarker.create_from_options(options)
-except Exception as e:
-    logger.error(f"Failed to initialize MediaPipe Face Landmarker: {e}")
-    landmarker = None
+def get_face_landmarker():
+    global _landmarker
+    if _landmarker is not None:
+        return _landmarker
+
+    model_path = _resolve_face_landmarker_path()
+    if model_path is None or not model_path.exists():
+        return None
+
+    try:
+        BaseOptions = mp.tasks.BaseOptions
+        FaceLandmarker = mp.tasks.vision.FaceLandmarker
+        FaceLandmarkerOptions = mp.tasks.vision.FaceLandmarkerOptions
+        VisionRunningMode = mp.tasks.vision.RunningMode
+
+        options = FaceLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model_path)),
+            running_mode=VisionRunningMode.IMAGE,
+            num_faces=5,
+            output_face_blendshapes=True,
+        )
+        _landmarker = FaceLandmarker.create_from_options(options)
+    except Exception as e:
+        logger.error(f"Failed to initialize MediaPipe Face Landmarker: {e}")
+        _landmarker = None
+    return _landmarker
+
+
+def __getattr__(name):
+    if name == "landmarker":
+        return get_face_landmarker()
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
 def analyze_blendshapes(blendshapes_categories):
     scores = {c.category_name: c.score for c in blendshapes_categories}
 
-    # Eye state
-    blink_l = scores.get("eyeBlinkLeft", 0.0)
-    blink_r = scores.get("eyeBlinkRight", 0.0)
-
-    if blink_l > 0.6 and blink_r > 0.6:
-        eye_state = "Both Eyes Closed"
-        eye_score = (blink_l + blink_r) / 2
-    elif blink_l > 0.6 or blink_r > 0.6:
-        eye_state = "One Eye Closed"
-        eye_score = max(blink_l, blink_r)
-    elif blink_l > 0.2 or blink_r > 0.2:
-        eye_state = "Mid Blink"
-        eye_score = max(blink_l, blink_r)
-    else:
-        eye_state = "Open"
-        eye_score = 1.0 - max(blink_l, blink_r)
+    closed_threshold = AppConfig.get("expression.closed_threshold", 0.6)
+    mid_blink_threshold = AppConfig.get("expression.mid_blink_threshold", 0.35)
+    mid_blink_threshold_when_smiling = AppConfig.get(
+        "expression.mid_blink_threshold_when_smiling", 0.5
+    )
 
     # Expression
     smile_l = scores.get("mouthSmileLeft", 0.0)
@@ -61,6 +85,32 @@ def analyze_blendshapes(blendshapes_categories):
     jaw_open = scores.get("jawOpen", 0.0)
 
     smile_score = (smile_l + smile_r) / 2
+
+    # A face counts as smiling when the smile score is above 0.4
+    is_smiling = smile_score > 0.4
+    effective_mid_blink_threshold = (
+        mid_blink_threshold_when_smiling if is_smiling else mid_blink_threshold
+    )
+
+    # Eye state
+    blink_l = scores.get("eyeBlinkLeft", 0.0)
+    blink_r = scores.get("eyeBlinkRight", 0.0)
+
+    if blink_l > closed_threshold and blink_r > closed_threshold:
+        eye_state = "Both Eyes Closed"
+        eye_score = (blink_l + blink_r) / 2
+    elif blink_l > closed_threshold or blink_r > closed_threshold:
+        eye_state = "One Eye Closed"
+        eye_score = max(blink_l, blink_r)
+    elif (
+        blink_l > effective_mid_blink_threshold
+        or blink_r > effective_mid_blink_threshold
+    ):
+        eye_state = "Mid Blink"
+        eye_score = max(blink_l, blink_r)
+    else:
+        eye_state = "Open"
+        eye_score = 1.0 - max(blink_l, blink_r)
 
     if smile_score > 0.5 and jaw_open > 0.3:
         expr_type = "Laughing"
@@ -75,10 +125,18 @@ def analyze_blendshapes(blendshapes_categories):
         expr_type = "Neutral"
         expr_conf = 1.0 - max(smile_score, jaw_open)
 
-    return eye_state, eye_score, expr_type, expr_conf
+    raw_values = {
+        "blink_left": blink_l,
+        "blink_right": blink_r,
+        "smile_score": smile_score,
+        "jaw_open": jaw_open,
+    }
+
+    return eye_state, eye_score, expr_type, expr_conf, raw_values
 
 
 def process_face_eye(record: ImageRecord) -> ImageRecord:
+    landmarker = get_face_landmarker()
     if not record.preview_path or not landmarker:
         return record
 
@@ -136,10 +194,16 @@ def process_face_eye(record: ImageRecord) -> ImageRecord:
                     "Unknown",
                     0.0,
                 )
+                raw_metrics = {
+                    "blink_left": 0.0,
+                    "blink_right": 0.0,
+                    "smile_score": 0.0,
+                    "jaw_open": 0.0,
+                }
                 if results.face_blendshapes and idx < len(results.face_blendshapes):
                     blendshapes = results.face_blendshapes[idx]
-                    eye_state, eye_score, expr_type, expr_conf = analyze_blendshapes(
-                        blendshapes
+                    eye_state, eye_score, expr_type, expr_conf, raw_metrics = (
+                        analyze_blendshapes(blendshapes)
                     )
 
                 record.face_boxes.append(
@@ -156,6 +220,10 @@ def process_face_eye(record: ImageRecord) -> ImageRecord:
                         "eye_score": eye_score,
                         "expression_type": expr_type,
                         "expression_confidence": expr_conf,
+                        "blink_left": raw_metrics["blink_left"],
+                        "blink_right": raw_metrics["blink_right"],
+                        "smile_score": raw_metrics["smile_score"],
+                        "jaw_open": raw_metrics["jaw_open"],
                     }
                 )
 

@@ -1,13 +1,50 @@
 import cv2
 import logging
+from pathlib import Path
 from ultralytics import YOLO
 from culler.engine.models import ImageRecord
 
 logger = logging.getLogger(__name__)
 
-# Load the nano YOLOv8 model for maximum speed and lowest VRAM usage.
-# First run will download 'yolov8n.pt' automatically.
-model = YOLO("yolov8n.pt")
+_yolo_model = None
+
+
+def _resolve_yolo_model_path() -> Path:
+    p_models = Path("models") / "yolov8n.pt"
+    if p_models.exists():
+        return p_models
+    p_root = Path("yolov8n.pt")
+    if p_root.exists():
+        return p_root
+
+    p_models.parent.mkdir(parents=True, exist_ok=True)
+    logger.info(
+        "YOLOv8 nano model not found in models/ or root. "
+        "Downloading to models/yolov8n.pt for subject analysis..."
+    )
+    return p_models
+
+
+def get_yolo_model():
+    global _yolo_model
+    if _yolo_model is not None:
+        return _yolo_model
+
+    try:
+        model_path = _resolve_yolo_model_path()
+        _yolo_model = YOLO(str(model_path))
+    except Exception as e:
+        logger.error(
+            f"Failed to initialize YOLO model: {e}. Skipping subject analysis."
+        )
+        _yolo_model = None
+    return _yolo_model
+
+
+def __getattr__(name):
+    if name == "model":
+        return get_yolo_model()
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
 def calculate_visibility(area_percentage: float, confidence: float) -> float:
@@ -30,7 +67,8 @@ def calculate_visibility(area_percentage: float, confidence: float) -> float:
 
 
 def process_subject(record: ImageRecord) -> ImageRecord:
-    if not record.preview_path:
+    model = get_yolo_model()
+    if not record.preview_path or not model:
         return record
 
     try:

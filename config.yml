@@ -9,6 +9,11 @@ confidence:
   steepness: 0.11
   burst_cap: 55
 
+expression:
+  closed_threshold: 0.6
+  mid_blink_threshold: 0.35
+  mid_blink_threshold_when_smiling: 0.5
+
 export:
   mode: hardlink
   prefix_rank: false

@@ -22,11 +22,11 @@ This document outlines the current known limitations, intentionally postponed fe
 - **Destructive Culling:** The engine outputs hardlinks to KEEP/REVIEW/REJECT folders. It does not natively edit Lightroom catalogs (.lrcat) or generate XMP sidecar rating files.
 
 ## 5. AI Detection Boundaries
-- **Composition:** The Rule of Thirds analyzer currently only detects human subjects. It does not rank architectural or landscape composition.
+- **Horizon Tilt (Experimental):** The composition module currently performs an experimental horizon-tilt check using line detection. When no horizon is found, it defaults to a neutral score (1.0). This score is experimental and does not affect the KEEP/REVIEW/REJECT classification decision matrix.
 - **Duplicate Detection (Burst):** High-speed sports photography or heavy continuous shooting where subjects move significantly between frames might falsely split a single burst into multiple unique groups. The temporal threshold is currently hard-coded.
 - **Editability Engine:** Only evaluates luminance clipping (blown highlights / crushed shadows). It does not yet evaluate extreme white balance shifts or color channel clipping.
 
 ## 6. Intentionally Postponed Features
 - Lightroom Classic Plugin integration.
-- Custom threshold tuning UI sliders (currently thresholds are static in config.yml).
+- Custom threshold tuning UI sliders (scoring thresholds such as KEEP >= 60 and REJECT < 40, as well as scoring weights, are currently hard-coded in `classification.py`; customizable scoring configuration is planned for v1.1).
 - Video file culling.
