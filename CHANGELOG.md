@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Raw Blendshape Calibration Export**: Stored raw facial metrics (`blink_left`, `blink_right`, `smile_score`, `jaw_open`) in face boxes and exported them to JSON metadata for threshold calibration.
 - **Unit & Regression Tests**: Added test suite covering lazy loading, blendshape expression states, squint detection, and human-readable reason formatting.
+- **Configurable Dashboard Port**: Added `--port` (`-p`) option to `run_dashboard.py` with default port `8000`.
 
 ## [1.0.0] - 2026-07-14
 
