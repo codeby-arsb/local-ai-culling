@@ -43,10 +43,14 @@ SUPPORTED_EXTENSIONS = {
 }
 
 
-def validate_repo_and_workdir(work_dir: Path, repo_root: Path = REPO_ROOT) -> str:
+def validate_repo_and_workdir(
+    work_dir: Path,
+    repo_root: Path = REPO_ROOT,
+    allow_dirty: bool = False,
+) -> str:
     """
-    Ensures work_dir is outside repo_root and there are no uncommitted changes under src/ or scripts/.
-    Returns current HEAD commit hash.
+    Ensures work_dir is outside repo_root and (unless allow_dirty=True) there are
+    no uncommitted changes under src/ or scripts/. Returns current HEAD commit hash.
     """
     repo_res = repo_root.resolve()
     work_res = work_dir.expanduser().resolve()
@@ -60,7 +64,7 @@ def validate_repo_and_workdir(work_dir: Path, repo_root: Path = REPO_ROOT) -> st
         cwd=str(repo_res),
         text=True,
     ).strip()
-    if status_out:
+    if status_out and not allow_dirty:
         raise RuntimeError(
             "Refusing to run lockbox exam with uncommitted changes under src/ or scripts/:\n"
             + status_out
@@ -69,14 +73,20 @@ def validate_repo_and_workdir(work_dir: Path, repo_root: Path = REPO_ROOT) -> st
     commit_hash = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=str(repo_res), text=True
     ).strip()
-    return commit_hash
+    return f"{commit_hash}+dirty" if status_out else commit_hash
 
 
-def match_keeps(photos_dir: Path, keeps_dir: Path) -> Dict[str, Any]:
+def match_keeps(
+    photos_dir: Path,
+    keeps_dir: Path,
+    ignore_case: bool = False,
+) -> Dict[str, Any]:
     """
-    Validates that every keep filename matches a photo in photos_dir by exact name.
-    Also checks case-insensitive matches to report differences cleanly.
-    Aborts if any keep is unmatched or fewer than 12 keeps exist.
+    Validates keeps against photos in photos_dir.
+    When ignore_case=False, requires exact filename match.
+    When ignore_case=True, allows unique case-insensitive matches across stem and extension.
+    Non-image files in keeps_dir (such as .xmp sidecars) are ignored and summarized.
+    Aborts if any image keep is unmatched, ambiguous, or fewer than 12 keeps exist.
     """
     if not photos_dir.exists() or not photos_dir.is_dir():
         raise FileNotFoundError(f"--photos directory not found: {photos_dir}")
@@ -86,29 +96,53 @@ def match_keeps(photos_dir: Path, keeps_dir: Path) -> Dict[str, Any]:
     photo_names = sorted(
         p.name
         for p in photos_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
+        if p.is_file()
+        and not p.name.startswith(".")
+        and p.suffix.lower() in SUPPORTED_EXTENSIONS
     )
-    keep_names = sorted(
-        p.name
-        for p in keeps_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
-    )
+    keep_names: List[str] = []
+    ignored_extensions: Counter[str] = Counter()
+    for p in sorted(keeps_dir.iterdir(), key=lambda item: item.name):
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        ext = p.suffix.lower()
+        if ext in SUPPORTED_EXTENSIONS:
+            keep_names.append(p.name)
+        else:
+            ignored_extensions[ext if ext else "(no extension)"] += 1
 
     photo_set = set(photo_names)
-    lower_to_actual: Dict[str, str] = {}
+    lower_to_actual: Dict[str, List[str]] = {}
     for name in photo_names:
-        lower_to_actual.setdefault(name.lower(), name)
+        lower_to_actual.setdefault(name.lower(), []).append(name)
 
+    matched_names: set[str] = set()
+    case_changed_count = 0
     case_diffs: List[Tuple[str, str]] = []
+    ambiguous: List[Tuple[str, List[str]]] = []
     unmatched: List[str] = []
+
     for k in keep_names:
         if k in photo_set:
+            matched_names.add(k)
             continue
-        ci_match = lower_to_actual.get(k.lower())
-        if ci_match is not None:
-            case_diffs.append((k, ci_match))
-        unmatched.append(k)
+        ci_matches = lower_to_actual.get(k.lower(), [])
+        if ignore_case:
+            if len(ci_matches) == 1:
+                matched_names.add(ci_matches[0])
+                case_changed_count += 1
+            elif len(ci_matches) > 1:
+                ambiguous.append((k, ci_matches))
+            else:
+                unmatched.append(k)
+        else:
+            if ci_matches:
+                case_diffs.append((k, ci_matches[0]))
+            unmatched.append(k)
 
+    if ambiguous:
+        amb_msg = "; ".join(f"'{k}' -> {m}" for k, m in ambiguous)
+        raise ValueError(f"Keep matching aborted: ambiguous matches: {amb_msg}")
     if case_diffs:
         diff_msg = "; ".join(f"'{k}' vs '{actual}'" for k, actual in case_diffs)
         raise ValueError(
@@ -124,13 +158,43 @@ def match_keeps(photos_dir: Path, keeps_dir: Path) -> Dict[str, Any]:
         )
 
     n_photos = len(photo_names)
-    n_keeps = len(keep_names)
+    n_keeps = len(matched_names)
     return {
         "photo_count": n_photos,
         "keep_count": n_keeps,
         "keep_rate": float(n_keeps / n_photos) if n_photos > 0 else 0.0,
-        "keep_names": set(keep_names),
+        "keep_names": matched_names,
+        "case_changed_count": case_changed_count,
+        "ignored_extensions": dict(sorted(ignored_extensions.items())),
     }
+
+
+def compute_local_sharpness_ratios(
+    cls_df: pd.DataFrame, column: str, window: int = 41
+) -> np.ndarray:
+    """
+    Computes value / local_median(value) over the capture-ordered neighbourhood
+    (20 before, 20 after, self included). Missing/invalid ratios default to 0.0.
+    """
+    if column not in cls_df.columns:
+        return np.zeros(len(cls_df), dtype=float)
+
+    vals = pd.to_numeric(cls_df[column], errors="coerce").to_numpy(dtype=float)
+    n = len(vals)
+    half = max(1, window) // 2
+    ratios = np.zeros(n, dtype=float)
+    for idx in range(n):
+        v = vals[idx]
+        if math.isnan(v) or math.isinf(v):
+            continue
+        lo = max(0, idx - half)
+        hi = min(n, idx + half + 1)
+        win = [float(w) for w in vals[lo:hi] if not math.isnan(w) and not math.isinf(w)]
+        if win:
+            med = float(np.median(win))
+            if med > 0.0:
+                ratios[idx] = float(v / med)
+    return ratios
 
 
 def compute_sharpness_baseline_q(cls_df: pd.DataFrame) -> np.ndarray:
@@ -139,49 +203,39 @@ def compute_sharpness_baseline_q(cls_df: pd.DataFrame) -> np.ndarray:
     over the 41-photo capture-ordered neighbourhood (20 before, 20 after, self included).
     Missing/invalid ratios default to 0.0.
     """
-    if "crop_sharpness" not in cls_df.columns:
-        return np.zeros(len(cls_df), dtype=float)
-
-    vals = pd.to_numeric(cls_df["crop_sharpness"], errors="coerce").to_numpy(dtype=float)
-    n = len(vals)
-    q = np.zeros(n, dtype=float)
-    for idx in range(n):
-        v = vals[idx]
-        if math.isnan(v) or math.isinf(v):
-            continue
-        lo = max(0, idx - 20)
-        hi = min(n, idx + 21)
-        win = [w for w in vals[lo:hi] if not math.isnan(w) and not math.isinf(w)]
-        if win:
-            med = float(np.median(win))
-            if med > 0.0:
-                q[idx] = float(v / med)
-    return q
+    return compute_local_sharpness_ratios(cls_df, "crop_sharpness", window=41)
 
 
-def build_rejects_contact_sheet(
-    reject_rows: pd.DataFrame,
+def _render_reject_sheet_page(
+    subset: pd.DataFrame,
+    total_rejects: int,
+    page_idx: int,
+    total_pages: int,
     keep_names: set[str],
     previews_dir: Path,
     out_path: Path,
-    max_tiles: int = 48,
 ) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    subset = reject_rows.head(max_tiles).reset_index(drop=True)
+    subset = subset.reset_index(drop=True)
     n = len(subset)
     font = ImageFont.load_default()
 
     if n == 0:
-        img = Image.new("RGB", (700, 120), (24, 25, 28))
+        img = Image.new("RGB", (760, 120), (24, 25, 28))
         draw = ImageDraw.Draw(img)
-        draw.text((16, 20), "REJECTS Contact Sheet (0 rejected photos)", fill=(255, 255, 255), font=font)
+        draw.text(
+            (16, 20),
+            "REJECTS Contact Sheet (0 rejected photos)",
+            fill=(255, 255, 255),
+            font=font,
+        )
         img.save(out_path, "JPEG", quality=90)
         return out_path
 
     cols = min(6, n)
     rows = math.ceil(n / cols)
-    tw, th = 260, 190
-    pad, header_h, footer_h = 10, 40, 44
+    tw, th = 260, 185
+    pad, header_h, footer_h = 10, 40, 56
     cw, ch = tw + 2 * pad, th + footer_h + 2 * pad
     sheet = Image.new(
         "RGB", (cols * cw + 2 * pad, header_h + rows * ch + 2 * pad), (24, 25, 28)
@@ -190,7 +244,7 @@ def build_rejects_contact_sheet(
     draw.rectangle([0, 0, sheet.width, header_h], fill=(16, 18, 22))
     draw.text(
         (14, 12),
-        f"REJECT Contact Sheet ({n} shown of {len(reject_rows)} total; green=keep)",
+        f"REJECT Contact Sheet {page_idx}/{total_pages} ({n} tiles; {total_rejects} total rejects; green=keep)",
         fill=(255, 255, 255),
         font=font,
     )
@@ -201,13 +255,15 @@ def build_rejects_contact_sheet(
         fn = str(row["filename"])
         is_keep = fn in keep_names
         reason = str(row.get("classification_reasons", "") or "").strip()
+        crop_r = float(row.get("crop_ratio", 0.0) or 0.0)
+        tile_r = float(row.get("tile_ratio", 0.0) or 0.0)
 
         border = (50, 205, 50) if is_keep else (70, 74, 84)
         draw.rectangle(
             [x0, y0, x0 + cw - 1, y0 + ch - 1],
             fill=(35, 37, 42),
             outline=border,
-            width=2 if is_keep else 1,
+            width=4 if is_keep else 1,
         )
 
         stem = Path(fn).stem
@@ -224,14 +280,67 @@ def build_rejects_contact_sheet(
         reason_short = reason if len(reason) <= 34 else f"{reason[:31]}..."
         draw.text((x0 + pad, y0 + pad + th + 4), fn_short, fill=(240, 240, 240), font=font)
         draw.text(
-            (x0 + pad, y0 + pad + th + 20),
+            (x0 + pad, y0 + pad + th + 19),
             reason_short,
             fill=(255, 160, 160) if is_keep else (200, 200, 200),
+            font=font,
+        )
+        draw.text(
+            (x0 + pad, y0 + pad + th + 35),
+            f"crop_r={crop_r:.3f} | tile_r={tile_r:.3f}",
+            fill=(170, 205, 255),
             font=font,
         )
 
     sheet.save(out_path, "JPEG", quality=90)
     return out_path
+
+
+def build_rejects_contact_sheets(
+    reject_rows: pd.DataFrame,
+    keep_names: set[str],
+    previews_dir: Path,
+    work_dir: Path,
+    per_sheet: int = 30,
+) -> List[Path]:
+    """Saves rejects_sheet_1.jpg, rejects_sheet_2.jpg, ... covering every rejected photo."""
+    if len(reject_rows) == 0:
+        return [
+            _render_reject_sheet_page(
+                reject_rows,
+                total_rejects=0,
+                page_idx=1,
+                total_pages=1,
+                keep_names=keep_names,
+                previews_dir=previews_dir,
+                out_path=work_dir / "rejects_sheet_1.jpg",
+            )
+        ]
+
+    ordered = reject_rows.copy()
+    sort_cols = [c for c in ["crop_ratio", "filename"] if c in ordered.columns]
+    if sort_cols:
+        ordered = ordered.sort_values(by=sort_cols, ascending=True)
+    ordered = ordered.reset_index(drop=True)
+
+    total = len(ordered)
+    total_pages = math.ceil(total / per_sheet)
+    paths: List[Path] = []
+    for page_idx in range(1, total_pages + 1):
+        chunk = ordered.iloc[(page_idx - 1) * per_sheet : page_idx * per_sheet]
+        out_p = work_dir / f"rejects_sheet_{page_idx}.jpg"
+        paths.append(
+            _render_reject_sheet_page(
+                chunk,
+                total_rejects=total,
+                page_idx=page_idx,
+                total_pages=total_pages,
+                keep_names=keep_names,
+                previews_dir=previews_dir,
+                out_path=out_p,
+            )
+        )
+    return paths
 
 
 def evaluate_ranking_section(
@@ -243,12 +352,20 @@ def evaluate_ranking_section(
     if "has_face" in X_all.columns:
         X_all["has_face"] = X_all["has_face"].astype(float)
     q_scores_all = compute_sharpness_baseline_q(feat_df)
+    cls_all = (
+        feat_df["classification"].astype(str).to_numpy()
+        if "classification" in feat_df.columns
+        else np.array(["REVIEW"] * len(feat_df))
+    )
 
     results: List[Dict[str, Any]] = []
     for k in k_values:
         aucs: List[float] = []
         r30s: List[float] = []
         q_aucs: List[float] = []
+        rev_aucs: List[float] = []
+        rev_r30s: List[float] = []
+        rev_q_aucs: List[float] = []
         valid_seeds = 0
 
         for sd in seeds:
@@ -282,6 +399,15 @@ def evaluate_ranking_section(
             r30s.append(r30)
             q_aucs.append(q_auc)
 
+            rev_mask = cls_all[np_idx] == "REVIEW"
+            y_rev = y_np[rev_mask]
+            if len(np.unique(y_rev)) >= 2:
+                r_auc, r_r30 = _auc_and_recall30(y_rev, oof_scores[rev_mask])
+                rq_auc = float(roc_auc_score(y_rev, q_scores_all[np_idx][rev_mask]))
+                rev_aucs.append(r_auc)
+                rev_r30s.append(r_r30)
+                rev_q_aucs.append(rq_auc)
+
         results.append(
             {
                 "k": k,
@@ -292,6 +418,14 @@ def evaluate_ranking_section(
                 "r30_mean": float(np.mean(r30s)) if r30s else float("nan"),
                 "r30_std": float(np.std(r30s)) if r30s else float("nan"),
                 "q_auc_mean": float(np.mean(q_aucs)) if q_aucs else float("nan"),
+                "review_auc_mean": float(np.mean(rev_aucs)) if rev_aucs else float("nan"),
+                "review_auc_std": float(np.std(rev_aucs)) if rev_aucs else float("nan"),
+                "review_share_auc_gt_05": float(np.mean([a > 0.5 for a in rev_aucs]))
+                if rev_aucs
+                else 0.0,
+                "review_r30_mean": float(np.mean(rev_r30s)) if rev_r30s else float("nan"),
+                "review_r30_std": float(np.std(rev_r30s)) if rev_r30s else float("nan"),
+                "review_q_auc_mean": float(np.mean(rev_q_aucs)) if rev_q_aucs else float("nan"),
             }
         )
     return results
@@ -339,6 +473,33 @@ def evaluate_criteria(
     }
 
 
+def format_criteria_lines(criteria: Dict[str, Any]) -> List[str]:
+    """Formats R1-R2, K1-K3, and overall ranking lines for console output."""
+    return [
+        (
+            f"R1: {'PASS' if criteria['r1_pass'] else 'FAIL'} "
+            f"(keeps in REJECT = {criteria['r1_measured']}, allowed <= {criteria['r1_limit']})"
+        ),
+        (
+            "R2: (manual) Photographer must confirm that at least 80% of the rejected photos "
+            "in rejects_sheet_1.jpg (and any subsequent sheets) are ones they would discard"
+        ),
+        (
+            f"K1 (K={criteria['largest_k']}): {'PASS' if criteria['k1_pass'] else 'FAIL'} "
+            f"(mean AUC = {criteria['k1_measured']:.4f} >= {criteria['k1_threshold']:.4f})"
+        ),
+        (
+            f"K2 (K={criteria['largest_k']}): {'PASS' if criteria['k2_pass'] else 'FAIL'} "
+            f"(share AUC > 0.5 = {criteria['k2_measured']:.0%} >= 90%)"
+        ),
+        (
+            f"K3 (K={criteria['largest_k']}): {'PASS' if criteria['k3_pass'] else 'FAIL'} "
+            f"(mean AUC - Q mean AUC = {criteria['k3_measured']:+.4f} >= {criteria['k3_threshold']:.4f})"
+        ),
+        str(criteria["overall"]),
+    ]
+
+
 def _parse_k_values(raw: str, keep_count: int) -> List[int]:
     if keep_count < 24:
         return [8]
@@ -353,16 +514,36 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--work-dir", required=True, help="Output work directory outside repo")
     parser.add_argument("--k-values", default="8,16", help="Comma-separated K values (default: 8,16)")
     parser.add_argument("--seeds", type=int, default=20, help="Number of random seeds 0..seeds-1")
+    parser.add_argument(
+        "--keeps-ignore-case",
+        action="store_true",
+        help="Allow keeps to match photos ignoring filename case (one-to-one required).",
+    )
+    parser.add_argument(
+        "--dev",
+        action="store_true",
+        help="Allow running during development with uncommitted changes under src/ or scripts/.",
+    )
     args = parser.parse_args(argv)
 
     photos_dir = Path(args.photos)
     keeps_dir = Path(args.keeps)
     work_dir = Path(args.work_dir).expanduser().resolve()
 
-    commit_hash = validate_repo_and_workdir(work_dir, repo_root=REPO_ROOT)
+    commit_hash = validate_repo_and_workdir(
+        work_dir, repo_root=REPO_ROOT, allow_dirty=args.dev
+    )
     print(f"Commit hash: {commit_hash}")
 
-    keep_info = match_keeps(photos_dir, keeps_dir)
+    keep_info = match_keeps(photos_dir, keeps_dir, ignore_case=args.keeps_ignore_case)
+    ignored_exts = keep_info["ignored_extensions"]
+    ignored_total = sum(ignored_exts.values())
+    ignored_str = ", ".join(f"{ext} x{cnt}" for ext, cnt in ignored_exts.items()) or "none"
+    print(
+        f"Keeps matched: {keep_info['keep_count']} "
+        f"(case-changed: {keep_info['case_changed_count']}) | "
+        f"Ignored non-image files: {ignored_total} ({ignored_str})"
+    )
     keep_names = keep_info["keep_names"]
     effective_ks = _parse_k_values(args.k_values, keep_info["keep_count"])
 
@@ -386,6 +567,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     raw_cls = pd.read_csv(out_dir / "classification.csv", dtype={"duplicate_group_id": str})
     raw_cls["duplicate_group_id"] = raw_cls["duplicate_group_id"].fillna("")
     raw_cls["is_keep"] = raw_cls["filename"].astype(str).isin(keep_names).astype(int)
+    raw_cls["crop_ratio"] = compute_local_sharpness_ratios(
+        raw_cls, "crop_sharpness", window=41
+    )
+    raw_cls["tile_ratio"] = compute_local_sharpness_ratios(
+        raw_cls, "tile_p90_sharpness", window=41
+    )
 
     burst_count = int(
         len({b for b in raw_cls["duplicate_group_id"].astype(str) if b != ""})
@@ -407,12 +594,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             if p:
                 reason_counts[p] += 1
 
-    sheet_path = build_rejects_contact_sheet(
+    sheet_paths = build_rejects_contact_sheets(
         rej_df,
         keep_names=keep_names,
         previews_dir=out_dir / ".internal" / "previews",
-        out_path=work_dir / "rejects_sheet.jpg",
-        max_tiles=48,
+        work_dir=work_dir,
+        per_sheet=30,
     )
 
     print("\n=== RULES ===")
@@ -421,51 +608,41 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"REVIEW: {len(rev_df)} (keeps in REVIEW: {int(rev_df['is_keep'].sum())})"
     )
     print("Reject reasons count:", dict(sorted(reason_counts.items())))
-    print(f"Rejects contact sheet: {sheet_path}")
+    print(
+        "Rejects contact sheets:",
+        ", ".join(str(p) for p in sheet_paths),
+    )
 
     # RANKING section
     seeds = list(range(args.seeds))
     ranking_rows = evaluate_ranking_section(raw_cls, effective_ks, seeds)
 
-    print("\n=== RANKING (all non-pick photos, 5-fold burst-safe CV) ===")
+    print("\n=== RANKING (5-fold burst-safe CV) ===")
     for r in ranking_rows:
         print(
             f"K={r['k']} (seeds={r['valid_seeds']}): "
-            f"AUC={r['auc_mean']:.3f} ± {r['auc_std']:.3f} | "
-            f"Share>0.5={r['share_auc_gt_05']:.0%} | "
-            f"R@30%={r['r30_mean']:.3f} ± {r['r30_std']:.3f} (chance=0.30) | "
-            f"Q AUC={r['q_auc_mean']:.3f}"
+            f"[All] AUC={r['auc_mean']:.4f} ± {r['auc_std']:.4f}, Share>0.5={r['share_auc_gt_05']:.0%}, "
+            f"R@30%={r['r30_mean']:.4f} ± {r['r30_std']:.4f}, Q_AUC={r['q_auc_mean']:.4f} | "
+            f"[REVIEW-only] AUC={r['review_auc_mean']:.4f} ± {r['review_auc_std']:.4f}, "
+            f"Share>0.5={r['review_share_auc_gt_05']:.0%}, "
+            f"R@30%={r['review_r30_mean']:.4f} ± {r['review_r30_std']:.4f}, Q_AUC={r['review_q_auc_mean']:.4f}"
         )
 
     # CRITERIA section
     criteria = evaluate_criteria(keep_info["keep_count"], keeps_in_reject, ranking_rows)
     print("\n=== CRITERIA ===")
-    print(
-        f"R1: {'PASS' if criteria['r1_pass'] else 'FAIL'} "
-        f"(keeps in REJECT = {criteria['r1_measured']} <= {criteria['r1_limit']})"
-    )
-    print(
-        "R2: (manual) Photographer must confirm that at least 80% of the rejected photos "
-        "in rejects_sheet.jpg are ones they would discard"
-    )
-    print(
-        f"K1 (K={criteria['largest_k']}): {'PASS' if criteria['k1_pass'] else 'FAIL'} "
-        f"(mean AUC = {criteria['k1_measured']:.3f} >= {criteria['k1_threshold']:.2f})"
-    )
-    print(
-        f"K2 (K={criteria['largest_k']}): {'PASS' if criteria['k2_pass'] else 'FAIL'} "
-        f"(share AUC > 0.5 = {criteria['k2_measured']:.0%} >= 90%)"
-    )
-    print(
-        f"K3 (K={criteria['largest_k']}): {'PASS' if criteria['k3_pass'] else 'FAIL'} "
-        f"(mean AUC - Q mean AUC = {criteria['k3_measured']:+.3f} >= {criteria['k3_threshold']:.2f})"
-    )
-    print(criteria["overall"])
+    for line in format_criteria_lines(criteria):
+        print(line)
 
     payload = {
         "commit_hash": commit_hash,
         "photos_dir": str(photos_dir),
         "keeps_dir": str(keeps_dir),
+        "keep_matching": {
+            "ignore_case": bool(args.keeps_ignore_case),
+            "case_changed_count": keep_info["case_changed_count"],
+            "ignored_extensions": ignored_exts,
+        },
         "photo_count": keep_info["photo_count"],
         "keep_count": keep_info["keep_count"],
         "keep_rate": keep_info["keep_rate"],
@@ -477,7 +654,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "review_total": int(len(rev_df)),
             "keeps_in_reject": keeps_in_reject,
             "reason_counts": dict(sorted(reason_counts.items())),
-            "rejects_sheet": str(sheet_path),
+            "rejects_sheets": [str(p) for p in sheet_paths],
         },
         "ranking": ranking_rows,
         "criteria": criteria,
@@ -492,35 +669,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         "",
         f"- **Commit**: `{commit_hash}`",
         f"- **Dataset**: `{photos_dir.name}` ({keep_info['photo_count']} photos, {keep_info['keep_count']} keeps, {keep_info['keep_rate']:.1%}, {burst_count} bursts)",
+        f"- **Keep matching**: `ignore_case={args.keeps_ignore_case}`, `case_changed={keep_info['case_changed_count']}`, `ignored={ignored_str}`",
         "",
         "## Rules",
         f"- `REJECT`: {len(rej_df)} (`{keeps_in_reject}` keeps) | `REVIEW`: {len(rev_df)} (`{int(rev_df['is_keep'].sum())}` keeps)",
         f"- Reject reasons: `{dict(sorted(reason_counts.items()))}`",
-        f"- Contact sheet: `{sheet_path}`",
+        f"- Contact sheets: {', '.join(f'`{p}`' for p in sheet_paths)}",
         "",
         "## Ranking",
-        "| K | Seeds | AUC Mean ± SD | Share > 0.5 | Recall@30% (chance=0.30) | Q Baseline AUC |",
-        "| :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| K | Seeds | All AUC Mean ± SD | All Share > 0.5 | All R@30% ± SD | Q AUC | REVIEW AUC Mean ± SD | REVIEW Share > 0.5 | REVIEW R@30% ± SD |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in ranking_rows:
         md_lines.append(
-            f"| {r['k']} | {r['valid_seeds']} | {r['auc_mean']:.3f} ± {r['auc_std']:.3f} | "
-            f"{r['share_auc_gt_05']:.0%} | {r['r30_mean']:.3f} ± {r['r30_std']:.3f} | {r['q_auc_mean']:.3f} |"
+            f"| {r['k']} | {r['valid_seeds']} | {r['auc_mean']:.4f} ± {r['auc_std']:.4f} | "
+            f"{r['share_auc_gt_05']:.0%} | {r['r30_mean']:.4f} ± {r['r30_std']:.4f} | {r['q_auc_mean']:.4f} | "
+            f"{r['review_auc_mean']:.4f} ± {r['review_auc_std']:.4f} | {r['review_share_auc_gt_05']:.0%} | "
+            f"{r['review_r30_mean']:.4f} ± {r['review_r30_std']:.4f} |"
         )
-    md_lines.extend(
-        [
-            "",
-            "## Criteria",
-            f"- **R1**: {'PASS' if criteria['r1_pass'] else 'FAIL'} ({criteria['r1_measured']} <= {criteria['r1_limit']})",
-            "- **R2**: (manual) Photographer must confirm that at least 80% of the rejected photos in rejects_sheet.jpg are ones they would discard",
-            f"- **K1** (K={criteria['largest_k']}): {'PASS' if criteria['k1_pass'] else 'FAIL'} ({criteria['k1_measured']:.3f} >= 0.58)",
-            f"- **K2** (K={criteria['largest_k']}): {'PASS' if criteria['k2_pass'] else 'FAIL'} ({criteria['k2_measured']:.0%} >= 90%)",
-            f"- **K3** (K={criteria['largest_k']}): {'PASS' if criteria['k3_pass'] else 'FAIL'} ({criteria['k3_measured']:+.3f} >= 0.03)",
-            "",
-            f"**{criteria['overall']}**",
-            "",
-        ]
-    )
+    md_lines.extend(["", "## Criteria"])
+    md_lines.extend(f"- {line}" for line in format_criteria_lines(criteria))
+    md_lines.append("")
     (work_dir / "exam_report.md").write_text("\n".join(md_lines), encoding="utf-8")
     return 0
 

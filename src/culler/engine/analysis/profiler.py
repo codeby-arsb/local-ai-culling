@@ -27,6 +27,7 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
             {
                 "filename": r.filename,
                 "crop_sharpness": r.crop_sharpness,
+                "tile_p90_sharpness": r.tile_p90_sharpness,
                 "mean_brightness": r.mean_brightness,
                 "face_count": r.face_count,
                 "has_face": r.has_face,
@@ -75,6 +76,7 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
     csv_columns = [
         "filename",
         "crop_sharpness",
+        "tile_p90_sharpness",
         "mean_brightness",
         "face_count",
         "has_face",
@@ -117,6 +119,7 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
         "classification",
         "classification_reasons",
         "crop_sharpness",
+        "tile_p90_sharpness",
         "mean_brightness",
         "face_count",
         "has_face",

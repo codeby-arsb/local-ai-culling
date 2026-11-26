@@ -39,19 +39,33 @@ def _is_finite(val: Optional[float]) -> bool:
     return val is not None and not math.isnan(float(val)) and not math.isinf(float(val))
 
 
+def _local_window_median(
+    values: List[Optional[float]], idx: int, half_window: int
+) -> Optional[float]:
+    lo = max(0, idx - half_window)
+    hi = min(len(values), idx + half_window + 1)
+    window_vals = [v for v in values[lo:hi] if v is not None]
+    if not window_vals:
+        return None
+    return float(np.median(window_vals))
+
+
 def classify_records(records: List[ImageRecord]) -> List[ImageRecord]:
     """
     v2 safe-reject classification:
       Two outcomes only: REJECT or REVIEW (never KEEP).
       REJECT if any rule triggers:
-        a) crop_sharpness < rules.sharpness_ratio * median(window of rules.sharpness_window
-           nearest photos in capture order; ignore missing values; skip if missing).
+        a) "soft everywhere": crop_ratio < rules.sharpness_ratio AND
+           tile_ratio < rules.sharpness_ratio, using local medians over a
+           window of rules.sharpness_window nearest photos in capture order
+           (ignore missing values; skip if either value is missing or either
+           median <= 0).
         b) mean_brightness < rules.brightness_min or > rules.brightness_max.
-        c) face_count == 1 and eye_state == "Both Eyes Closed" and smile_mean < 0.4.
+        c) face_count == 1 and eyes_closed(...) and smile_mean < 0.4.
     """
     logger.info("Starting v2 Safe-Reject Classification...")
 
-    sharpness_ratio = float(AppConfig.get("rules.sharpness_ratio", 0.30))
+    sharpness_ratio = float(AppConfig.get("rules.sharpness_ratio", 0.20))
     sharpness_window = max(1, int(AppConfig.get("rules.sharpness_window", 41)))
     brightness_min = float(AppConfig.get("rules.brightness_min", 12))
     brightness_max = float(AppConfig.get("rules.brightness_max", 245))
@@ -59,10 +73,13 @@ def classify_records(records: List[ImageRecord]) -> List[ImageRecord]:
     half_window = sharpness_window // 2
 
     ordered = sorted(records, key=capture_order_key)
-    n = len(ordered)
 
-    sharpness_vals = [
+    crop_vals = [
         float(r.crop_sharpness) if _is_finite(r.crop_sharpness) else None
+        for r in ordered
+    ]
+    tile_vals = [
+        float(r.tile_p90_sharpness) if _is_finite(r.tile_p90_sharpness) else None
         for r in ordered
     ]
 
@@ -71,17 +88,21 @@ def classify_records(records: List[ImageRecord]) -> List[ImageRecord]:
     for idx, r in enumerate(ordered):
         reasons: List[str] = []
 
-        # Rule (a): central crop sharpness vs local capture-order window median
-        curr_sharpness = sharpness_vals[idx]
-        if curr_sharpness is not None:
-            lo = max(0, idx - half_window)
-            hi = min(n, idx + half_window + 1)
-            window_vals = [
-                v for v in sharpness_vals[lo:hi] if v is not None
-            ]
-            if window_vals:
-                local_median = float(np.median(window_vals))
-                if curr_sharpness < sharpness_ratio * local_median:
+        # Rule (a): soft everywhere (both centre-crop and tile-p90 ratios below threshold)
+        curr_crop = crop_vals[idx]
+        curr_tile = tile_vals[idx]
+        if curr_crop is not None and curr_tile is not None:
+            crop_median = _local_window_median(crop_vals, idx, half_window)
+            tile_median = _local_window_median(tile_vals, idx, half_window)
+            if (
+                crop_median is not None
+                and crop_median > 0.0
+                and tile_median is not None
+                and tile_median > 0.0
+            ):
+                crop_ratio = curr_crop / crop_median
+                tile_ratio = curr_tile / tile_median
+                if crop_ratio < sharpness_ratio and tile_ratio < sharpness_ratio:
                     reasons.append(REASON_SOFTER)
 
         # Rule (b): mean grayscale brightness bounds

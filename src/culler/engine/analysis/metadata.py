@@ -25,6 +25,7 @@ def export_metadata(records: List[ImageRecord], output_dir: str):
         metadata = {
             "schema_version": 2,
             "image": {"width": record.preview_width, "height": record.preview_height},
+            "tile_p90_sharpness": record.tile_p90_sharpness,
             "face_count": record.face_count if record.face_count is not None else 0,
             "has_face": bool(record.has_face),
             "smile_mean": record.smile_mean,

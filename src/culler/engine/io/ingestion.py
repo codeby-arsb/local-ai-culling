@@ -1,8 +1,10 @@
+from collections import Counter
+from datetime import datetime
+import logging
 import os
 from pathlib import Path
-import logging
 from typing import List
-from datetime import datetime
+
 import exifread
 
 from culler.engine.models import ImageRecord, ExifData
@@ -53,9 +55,20 @@ def parse_exif(file_path: Path) -> ExifData:
     return exif_data
 
 
+def _skipped_bucket(filename: str) -> str:
+    """Returns a privacy-safe category label for a skipped file's extension/type."""
+    if filename.startswith("._"):
+        return "._*"
+    if filename == ".DS_Store" or (filename.startswith(".") and "." not in filename[1:]):
+        return filename
+    ext = Path(filename).suffix.lower()
+    return ext if ext else "(no extension)"
+
+
 def ingest_folder(input_folder: Path) -> List[ImageRecord]:
     """Scans the input folder, reads basic EXIF, and initializes ImageRecords."""
     records = []
+    skipped_counts: Counter[str] = Counter()
 
     if not input_folder.exists() or not input_folder.is_dir():
         logger.error(f"Input folder not found: {input_folder}")
@@ -65,6 +78,10 @@ def ingest_folder(input_folder: Path) -> List[ImageRecord]:
 
     for root, _, files in os.walk(input_folder):
         for file in files:
+            if file.startswith("."):
+                skipped_counts[_skipped_bucket(file)] += 1
+                continue
+
             file_path = Path(root) / file
             ext = file_path.suffix.lower()
 
@@ -80,6 +97,14 @@ def ingest_folder(input_folder: Path) -> List[ImageRecord]:
                     exif=exif,
                 )
                 records.append(record)
+            else:
+                skipped_counts[_skipped_bucket(file)] += 1
 
+    skipped_total = sum(skipped_counts.values())
     logger.info(f"Ingested {len(records)} images.")
+    if skipped_total > 0:
+        details = ", ".join(f"{k} x{v}" for k, v in sorted(skipped_counts.items()))
+        logger.info(f"Skipped {skipped_total} non-image files: {details}")
+    else:
+        logger.info("Skipped 0 non-image files.")
     return records

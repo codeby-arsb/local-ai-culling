@@ -18,8 +18,13 @@ from culler.ai.classification import (
 from culler.ai.duplicates import group_duplicates
 from culler.ai.face_eye import eyes_closed
 from culler.ai.faces import detect_faces_yunet, process_faces
-from culler.ai.sharpness import compute_crop_sharpness, compute_mean_brightness
+from culler.ai.sharpness import (
+    compute_crop_sharpness,
+    compute_mean_brightness,
+    compute_tile_p90_sharpness,
+)
 from culler.engine.config import AppConfig
+from culler.engine.io.ingestion import ingest_folder
 from culler.engine.models import ExifData, ImageRecord
 
 
@@ -73,6 +78,7 @@ class _FakeYuNet:
 def _make_record(
     filename: str,
     crop_sharpness=100.0,
+    tile_p90_sharpness=100.0,
     mean_brightness=120.0,
     face_count=0,
     eye_state=None,
@@ -87,6 +93,7 @@ def _make_record(
         file_extension=".jpg",
         exif=ExifData(capture_time=capture_time),
         crop_sharpness=crop_sharpness,
+        tile_p90_sharpness=tile_p90_sharpness,
         mean_brightness=mean_brightness,
         face_count=face_count,
         eye_state=eye_state,
@@ -100,7 +107,7 @@ class TestV2Engine(unittest.TestCase):
     def setUp(self):
         AppConfig._config = {}
 
-    def test_crop_sharpness_uses_center_half_only(self):
+    def test_crop_and_tile_p90_sharpness(self):
         # Sharp checkerboard in center 50%, uniform flat border
         img = np.zeros((200, 200), dtype=np.uint8)
         y1, y2 = 50, 150
@@ -123,39 +130,84 @@ class TestV2Engine(unittest.TestCase):
 
         flat_center = compute_crop_sharpness(img_border)
         self.assertEqual(flat_center, 0.0)
+        # Border has sharp outer tiles while center is flat -> tile_p90 remains high
+        self.assertGreater(compute_tile_p90_sharpness(img_border), 100.0)
+        # Completely flat image -> tile_p90 is 0.0
+        self.assertEqual(compute_tile_p90_sharpness(np.zeros((64, 64), dtype=np.uint8)), 0.0)
 
-    def test_local_median_rule_missing_values_and_edges(self):
+    def test_soft_everywhere_rule_variants_missing_and_zero_median(self):
         AppConfig._config = {
             "rules": {
-                "sharpness_ratio": 0.30,
-                "sharpness_window": 5,
+                "sharpness_ratio": 0.20,
+                "sharpness_window": 9,
                 "brightness_min": 12,
                 "brightness_max": 245,
             }
         }
         t0 = datetime(2026, 1, 1, 10, 0, 0)
-        # Deliberately pass out of capture order with natural filename tie
+        # 11-photo window covers most records with crop=100, tile=100 anchors -> median = 100
         recs = [
-            _make_record("example_10.jpg", crop_sharpness=100.0, capture_time=t0 + timedelta(seconds=10)),
-            _make_record("example_1.jpg", crop_sharpness=15.0, capture_time=t0 + timedelta(seconds=1)),
-            _make_record("example_2.jpg", crop_sharpness=None, capture_time=t0 + timedelta(seconds=1)),
-            _make_record("example_3.jpg", crop_sharpness=100.0, capture_time=t0 + timedelta(seconds=2)),
-            _make_record("example_4.jpg", crop_sharpness=100.0, capture_time=t0 + timedelta(seconds=3)),
+            _make_record("example_01.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=1)),
+            _make_record("example_02.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=2)),
+            _make_record("example_03.jpg", crop_sharpness=10.0, tile_p90_sharpness=10.0, capture_time=t0 + timedelta(seconds=3)),
+            _make_record("example_04.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=4)),
+            _make_record("example_05.jpg", crop_sharpness=10.0, tile_p90_sharpness=50.0, capture_time=t0 + timedelta(seconds=5)),
+            _make_record("example_06.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=6)),
+            _make_record("example_07.jpg", crop_sharpness=50.0, tile_p90_sharpness=10.0, capture_time=t0 + timedelta(seconds=7)),
+            _make_record("example_08.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=8)),
+            _make_record("example_09.jpg", crop_sharpness=None, tile_p90_sharpness=10.0, capture_time=t0 + timedelta(seconds=9)),
+            _make_record("example_10.jpg", crop_sharpness=10.0, tile_p90_sharpness=None, capture_time=t0 + timedelta(seconds=10)),
+            _make_record("example_11.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=11)),
+            _make_record("example_12.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=12)),
+            _make_record("example_13.jpg", crop_sharpness=100.0, tile_p90_sharpness=100.0, capture_time=t0 + timedelta(seconds=13)),
         ]
-        ordered = classify_records(recs)
+        # Reverse input order to verify capture-order sorting is preserved
+        ordered = classify_records(list(reversed(recs)))
         by_name = {r.filename: r for r in ordered}
 
-        # example_1.jpg is edge (first) in capture order; window covers [15, None, 100, 100] -> median=100 -> 15 < 30 -> REJECT
-        self.assertEqual(by_name["example_1.jpg"].classification, "REJECT")
-        self.assertIn(REASON_SOFTER, by_name["example_1.jpg"].classification_reasons)
+        # Both crop_ratio (0.10 < 0.20) AND tile_ratio (0.10 < 0.20) low -> REJECT
+        self.assertEqual(by_name["example_03.jpg"].classification, "REJECT")
+        self.assertIn(REASON_SOFTER, by_name["example_03.jpg"].classification_reasons)
 
-        # example_2.jpg has missing crop_sharpness -> rule skipped -> REVIEW
-        self.assertEqual(by_name["example_2.jpg"].classification, "REVIEW")
-        self.assertEqual(by_name["example_2.jpg"].classification_reasons, [])
-
-        # Sharp records stay REVIEW (never KEEP)
-        self.assertEqual(by_name["example_3.jpg"].classification, "REVIEW")
+        # Only crop_ratio low (0.10 < 0.20, tile_ratio = 0.50 >= 0.20) -> REVIEW
+        self.assertEqual(by_name["example_05.jpg"].classification, "REVIEW")
+        # Only tile_ratio low -> REVIEW
+        self.assertEqual(by_name["example_07.jpg"].classification, "REVIEW")
+        # Missing crop_sharpness or tile_p90_sharpness -> rule skipped -> REVIEW
+        self.assertEqual(by_name["example_09.jpg"].classification, "REVIEW")
         self.assertEqual(by_name["example_10.jpg"].classification, "REVIEW")
+        # Sharp records stay REVIEW (never KEEP)
+        self.assertEqual(by_name["example_12.jpg"].classification, "REVIEW")
+
+        # Zero median on either metric skips the rule cleanly -> REVIEW
+        zero_recs = [
+            _make_record("example_001.jpg", crop_sharpness=0.0, tile_p90_sharpness=100.0),
+            _make_record("example_002.jpg", crop_sharpness=0.0, tile_p90_sharpness=10.0),
+            _make_record("example_003.jpg", crop_sharpness=0.0, tile_p90_sharpness=100.0),
+        ]
+        classify_records(zero_recs)
+        for zr in zero_recs:
+            self.assertEqual(zr.classification, "REVIEW")
+
+    def test_ingestion_skips_dotfiles_and_logs_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_path = root / "example_001.jpg"
+            cv2.imwrite(str(img_path), np.full((32, 32, 3), 120, dtype=np.uint8))
+            (root / ".DS_Store").write_bytes(b"finder")
+            (root / "._example_001.jpg").write_bytes(b"appledouble")
+            (root / "example_001.xmp").write_text("<xmp/>", encoding="utf-8")
+
+            with self.assertLogs("culler.engine.io.ingestion", level="INFO") as cm:
+                recs = ingest_folder(root)
+
+            self.assertEqual([r.filename for r in recs], ["example_001.jpg"])
+            joined = "\n".join(cm.output)
+            self.assertIn("Ingested 1 images.", joined)
+            self.assertIn("Skipped 3 non-image files:", joined)
+            self.assertIn(".DS_Store x1", joined)
+            self.assertIn("._* x1", joined)
+            self.assertIn(".xmp x1", joined)
 
     def test_brightness_rule(self):
         dark = np.full((64, 64), 5, dtype=np.uint8)
@@ -231,7 +283,7 @@ class TestV2Engine(unittest.TestCase):
                 encoding="utf-8",
             )
             AppConfig.load(str(cfg_path))
-            self.assertAlmostEqual(AppConfig.get("rules.sharpness_ratio"), 0.30)
+            self.assertAlmostEqual(AppConfig.get("rules.sharpness_ratio"), 0.20)
             self.assertEqual(AppConfig.get("rules.sharpness_window"), 41)
             self.assertEqual(AppConfig.get("rules.brightness_min"), 12)
             self.assertEqual(AppConfig.get("rules.brightness_max"), 245)

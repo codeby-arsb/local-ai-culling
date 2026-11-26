@@ -11,7 +11,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "eye_state": True,
     },
     "rules": {
-        "sharpness_ratio": 0.30,
+        "sharpness_ratio": 0.20,
         "sharpness_window": 41,
         "brightness_min": 12,
         "brightness_max": 245,

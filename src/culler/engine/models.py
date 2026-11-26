@@ -40,6 +40,7 @@ class ImageRecord(BaseModel):
 
     # --- 1. v2 Preview Quality Metrics ---
     crop_sharpness: Optional[float] = None
+    tile_p90_sharpness: Optional[float] = None
     mean_brightness: Optional[float] = None
 
     # Legacy technical metrics (kept optional for backward compatibility with inactive modules)
