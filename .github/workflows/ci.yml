@@ -5,6 +5,9 @@ on:
     branches:
       - main
       - ci-setup
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
 
 concurrency:

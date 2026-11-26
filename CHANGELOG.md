@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **v2 Safe-Reject Classification (`REJECT` / `REVIEW` only)**: Replaced heuristic quality scoring with three clear-defect rejection rules; the engine no longer assigns `KEEP` decisions automatically and preserves bursts solely as `REVIEW` candidates for human selection.
 - **Configuration (`config.yml` & `AppConfig`)**: Set `rules.sharpness_ratio: 0.20`, `rules.sharpness_window: 41`, `faces:` settings (`detector_score: 0.7`, `max_side: 3000`), and tolerated legacy v1 keys without error.
 - **Version**: Bumped release candidate version to `2.0.0-rc1` (`2.0.0rc1` in `pyproject.toml`).
+- **Python Requirement & Platform Notes (`pyproject.toml`, `README.md`)**: Updated `requires-python` to `>=3.11` and clarified exact CI matrix and synthetic smoke coverage across Linux, Windows, and macOS.
 
 ### Removed
 - **Best-Frame Selection & Legacy Scoring Pipeline**: Removed `rank_burst_groups`, `is_best_frame`, `classification_score`, `confidence_score`, and active calls to legacy `blur`, `noise`, `exposure`, and `composition` scorers from the main pipeline.

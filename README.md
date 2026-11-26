@@ -94,7 +94,7 @@ Optional and **off by default**; photos load in their default order. Once you sa
 
 ## Platform support
 
-Full manual testing was done only on **macOS with Apple Silicon and Python 3.11**. GitHub Actions CI covers dependency installation, `ruff` linting, and the `35` unit tests on **Linux, macOS, and Windows**, plus an experimental synthetic-image pipeline smoke run on the same three systems. Windows and Linux are checked only by automated tests so far; reports are welcome.
+Python 3.11 or newer is required. Full manual testing was done only on **macOS with Apple Silicon**. GitHub Actions CI runs dependency installation, `ruff` linting, and the `35` unit tests on **Linux, Windows, and macOS with Python 3.11**, and also on **Linux with Python 3.12**, plus an experimental pipeline smoke run on the same three systems with Python 3.11. The automated smoke test uses synthetic images without faces, so face detection, the eyes-closed rule, and the ranking features are tested on Windows and Linux only through unit tests with mocked detectors. Windows and Linux are checked only by automated tests so far; reports are welcome.
 
 ---
 
