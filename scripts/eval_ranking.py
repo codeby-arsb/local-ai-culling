@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Regression check for culler.ranking against Stage 3e 'favourites-from-anywhere' numbers.
-Reports both all non-pick photos (unchanged Stage 3e protocol) and REVIEW-only non-pick photos.
+Regression check for culler.ranking against Stage 3e 'favourites-from-anywhere' baselines.
+Reports both all non-pick photos (unchanged protocol) and REVIEW-only non-pick photos.
 """
 
 from __future__ import annotations
@@ -25,18 +25,59 @@ if str(REPO_ROOT / "src") not in sys.path:
 
 from culler.ranking.__main__ import load_pipeline_features  # noqa: E402
 from culler.ranking.personalize import FEATURE_NAMES, fit_model  # noqa: E402
-from scripts.taste_experiment import get_5_fold_boundaries  # noqa: E402
 
-EXPECTED_STAGE3E = {
-    ("SAM", 8): {"auc_mean": 0.647, "r30_mean": 0.510},
-    ("SAM", 16): {"auc_mean": 0.697, "r30_mean": 0.573},
-    ("ATTIRE", 8): {"auc_mean": 0.569, "r30_mean": 0.345},
-    ("ATTIRE", 16): {"auc_mean": 0.580, "r30_mean": 0.355},
+EXPECTED_BASELINES = {
+    ("shoot_a", 8): {"auc_mean": 0.647, "r30_mean": 0.510},
+    ("shoot_a", 16): {"auc_mean": 0.697, "r30_mean": 0.573},
+    ("shoot_b", 8): {"auc_mean": 0.569, "r30_mean": 0.345},
+    ("shoot_b", 16): {"auc_mean": 0.580, "r30_mean": 0.355},
 }
 
 
 def natural_filename_key(fn: str):
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", fn or "")]
+
+
+def get_5_fold_boundaries(
+    df: pd.DataFrame, group_col: str = "duplicate_group_id"
+) -> List[int]:
+    """
+    Computes 5 fold cut boundaries [c0, c1, c2, c3, c4, c5] such that:
+      - c0 = 0, c5 = len(df)
+      - Folds are contiguous sequences along capture / dataframe order
+      - No burst (identified by group_col) is split across any fold boundary
+      - Fold sizes are as close to N/5 as possible
+    """
+    n = len(df)
+    group_spans: Dict[str, List[int]] = {}
+    for idx, gid in enumerate(df[group_col]):
+        if gid not in group_spans:
+            group_spans[gid] = [idx, idx]
+        else:
+            group_spans[gid][1] = idx
+
+    valid_cuts: List[int] = []
+    for c in range(1, n):
+        crosses = any(mn < c and mx >= c for mn, mx in group_spans.values())
+        if not crosses:
+            valid_cuts.append(c)
+
+    cuts: List[int] = []
+    last_c = 0
+    for k in range(1, 5):
+        target = int(round(k * n / 5.0))
+        candidates = [
+            c
+            for c in valid_cuts
+            if c > last_c and (4 - k) <= (len(valid_cuts) - valid_cuts.index(c) - 1)
+        ]
+        if not candidates:
+            raise ValueError(f"Cannot find valid cut for fold {k}")
+        best_c = min(candidates, key=lambda c: abs(c - target))
+        cuts.append(best_c)
+        last_c = best_c
+
+    return [0] + cuts + [n]
 
 
 def load_dataset(output_dir: Path, keeps_dir: Path) -> pd.DataFrame:
@@ -169,7 +210,7 @@ def evaluate_protocol(
                 aucs_rev.append(auc_r)
                 r30s_rev.append(r30_r)
 
-        exp = EXPECTED_STAGE3E.get((dataset_name, k), {})
+        exp = EXPECTED_BASELINES.get((dataset_name, k), {})
         rows.append(
             {
                 "dataset": dataset_name,
@@ -193,24 +234,23 @@ def evaluate_protocol(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    home_demo = Path.home() / "Desktop" / "culling_v2_demo"
     parser = argparse.ArgumentParser(
-        description="Regression check for culler.ranking on v2 demo outputs."
+        description="Regression check for culler.ranking on v2 outputs."
     )
-    parser.add_argument("--sam-output", default=str(home_demo / "SAM"))
-    parser.add_argument("--sam-keeps", default="test_datasets/SAM_my_keeps")
-    parser.add_argument("--attire-output", default=str(home_demo / "ATTIRE"))
-    parser.add_argument("--attire-keeps", default="test_datasets/Attire Show_my_keeps")
+    parser.add_argument("--shoot-a-output", default="path/to/shoot_a/output")
+    parser.add_argument("--shoot-a-keeps", default="path/to/shoot_a/keeps")
+    parser.add_argument("--shoot-b-output", default="path/to/shoot_b/output")
+    parser.add_argument("--shoot-b-keeps", default="path/to/shoot_b/keeps")
     parser.add_argument("--json-out", default=None)
     args = parser.parse_args(argv)
 
-    sam_df = load_dataset(Path(args.sam_output), Path(args.sam_keeps))
-    att_df = load_dataset(Path(args.attire_output), Path(args.attire_keeps))
+    a_df = load_dataset(Path(args.shoot_a_output), Path(args.shoot_a_keeps))
+    b_df = load_dataset(Path(args.shoot_b_output), Path(args.shoot_b_keeps))
 
     seeds = list(range(20))
     ks = [8, 16]
-    all_rows = evaluate_protocol(sam_df, "SAM", ks, seeds) + evaluate_protocol(
-        att_df, "ATTIRE", ks, seeds
+    all_rows = evaluate_protocol(a_df, "shoot_a", ks, seeds) + evaluate_protocol(
+        b_df, "shoot_b", ks, seeds
     )
 
     print(

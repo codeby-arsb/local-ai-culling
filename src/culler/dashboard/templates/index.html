@@ -138,7 +138,7 @@
         <div id="rank-banner">
             <div>
                 <div id="rank-banner-meta" style="font-weight: bold; margin-bottom: 4px;"></div>
-                <div id="rank-banner-note">Experimental. Sorted by similarity to your picks. On our test shoots, about half of the remaining keepers landed in the top 30% of the order (chance would be 30%), and on one shoot the gain was marginal. It never rejects photos and does not choose the best frame in a burst.</div>
+                <div id="rank-banner-note">Experimental. Sorted by similarity to your picks. After 16 picks on three test shoots, 35% to 58% of the remaining keepers landed in the top 30% of the order (chance would be 30%); with 8 picks results were somewhat weaker. It never rejects photos and does not choose the best frame in a burst.</div>
             </div>
             <button class="banner-close" type="button" aria-label="Dismiss banner" onclick="dismissRankBanner()">&times;</button>
         </div>
@@ -438,7 +438,7 @@
                     ? data.top_weights.join(', ')
                     : 'none';
                 document.getElementById('rank-banner-meta').innerText =
-                    `Based on ${data.pick_count} picks · Top weights: ${weightsText}`;
+                    `Based on ${data.pick_count} picks · Leaning on right now (changes with your picks): ${weightsText}`;
                 document.getElementById('rank-banner').style.display = 'flex';
                 applyFilters();
             } catch (e) {

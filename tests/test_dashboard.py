@@ -139,7 +139,11 @@ class TestDashboard(unittest.TestCase):
                 self.assertIn("Rank by my picks (experimental)", home.text)
                 self.assertIn("Back to capture order", home.text)
                 self.assertIn(
-                    "Experimental. Sorted by similarity to your picks.", home.text
+                    "Experimental. Sorted by similarity to your picks. After 16 picks on three test shoots, 35% to 58%",
+                    home.text,
+                )
+                self.assertIn(
+                    "Leaning on right now (changes with your picks):", home.text
                 )
 
                 # 0 picks -> 400
