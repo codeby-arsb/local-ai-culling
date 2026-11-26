@@ -1,0 +1,23 @@
+modules:
+  eye_state: true
+
+rules:
+  sharpness_ratio: 0.20
+  sharpness_window: 41
+  brightness_min: 12
+  brightness_max: 245
+
+faces:
+  detector_score: 0.7
+  max_side: 3000
+
+expression:
+  closed_threshold: 0.6
+  closed_mean_threshold: 0.6
+  closed_min_threshold: 0.5
+  mid_blink_threshold: 0.35
+  mid_blink_threshold_when_smiling: 0.5
+
+export:
+  mode: hardlink
+  prefix_rank: false

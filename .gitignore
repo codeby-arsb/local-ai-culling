@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.ruff_cache/
+*.part
+
+# Virtual Environments
+.venv/
+venv/
+
+# IDEs
+.vscode/
+.idea/
+
+# Application Output and Generated Artifacts
+output/*
+!output/.gitkeep
+outputs/
+output_baseline/
+output_optimized/
+cache/*
+!cache/.gitkeep
+.cache/
+
+# Datasets
+test_datasets/
+
+# Logs
+logs/*
+!logs/.gitkeep
+*.log
+
+# Environment variables
+.env
+
+# OS generated files
+Thumbs.db
+.DS_Store
+
+# Temporary feedback and metadata
+photographer_feedback.csv
+feedback_summary.csv
+metadata/
+
+# Contact Sheets & Embeddings
+contact_sheets/
+culling_contact_sheets/
+culling_dev_runs/
+culling_exam*/
+*contact_sheet*.jpg
+*contact_sheet*.jpeg
+*contact_sheet*.png
+rejects_sheet*.jpg
+*.npy
+*.npz
+*.bundle
+
+# Models
+*.pt
+*.task
+*.onnx
+models/*.pt
+models/*.task
+models/*.onnx
+!models/.gitkeep
