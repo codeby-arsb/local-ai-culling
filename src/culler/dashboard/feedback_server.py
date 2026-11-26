@@ -2,6 +2,7 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
+from typing import Dict
 import pandas as pd
 
 from fastapi import FastAPI, Query
@@ -9,6 +10,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
+
+from culler.ranking.__main__ import load_pipeline_features
+from culler.ranking.personalize import rank_photos
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +207,90 @@ def get_stats():
 
     df = pd.read_csv(summary_csv)
     return {"stats": df.to_dict(orient="records")[0]}
+
+
+def _latest_feedback_decisions(output_dir: Path) -> Dict[str, str]:
+    """Returns mapping of filename -> latest photographer_decision from feedback CSV."""
+    feedback_csv = output_dir / ".internal" / "photographer_feedback.csv"
+    if not feedback_csv.exists():
+        return {}
+    df = pd.read_csv(feedback_csv)
+    if df.empty or "filename" not in df.columns or "photographer_decision" not in df.columns:
+        return {}
+    latest = df.drop_duplicates(subset=["filename"], keep="last")
+    return {
+        str(fn): str(dec).strip()
+        for fn, dec in zip(latest["filename"], latest["photographer_decision"])
+        if pd.notna(fn) and pd.notna(dec)
+    }
+
+
+@app.post("/api/rank")
+def post_rank():
+    """
+    Ranks remaining undecided REVIEW photos by similarity to KEEP picks using
+    the frozen culler.ranking model. Read-only: writes nothing to disk.
+    """
+    global _OUTPUT_DIR
+    if not _OUTPUT_DIR:
+        return JSONResponse({"error": "Output dir not set"}, status_code=500)
+
+    output_dir = Path(_OUTPUT_DIR)
+    decisions = _latest_feedback_decisions(output_dir)
+    picks = [fn for fn, dec in decisions.items() if dec == "KEEP"]
+
+    if len(picks) < 8:
+        msg = f"Mark at least 8 photos as KEEP first; you have {len(picks)}."
+        return JSONResponse({"message": msg, "detail": msg}, status_code=400)
+
+    try:
+        features_df = load_pipeline_features(output_dir)
+    except FileNotFoundError as e:
+        return JSONResponse({"message": str(e), "detail": str(e)}, status_code=404)
+
+    valid_filenames = set(features_df["filename"].astype(str))
+    valid_picks = [p for p in picks if p in valid_filenames]
+    if len(valid_picks) < 8:
+        msg = f"Mark at least 8 photos as KEEP first; you have {len(valid_picks)}."
+        return JSONResponse({"message": msg, "detail": msg}, status_code=400)
+
+    try:
+        ranked_df, top_weights = rank_photos(
+            features_df,
+            picks=valid_picks,
+            burst_ids=features_df.get("duplicate_group_id"),
+            min_picks=8,
+        )
+    except ValueError as e:
+        msg = str(e)
+        return JSONResponse({"message": msg, "detail": msg}, status_code=400)
+
+    cls_map = dict(
+        zip(
+            features_df["filename"].astype(str),
+            features_df["classification"].astype(str),
+        )
+    )
+    decided_set = set(decisions.keys())
+    undecided_review = ranked_df[
+        (~ranked_df["filename"].astype(str).isin(decided_set))
+        & (ranked_df["filename"].astype(str).map(cls_map) == "REVIEW")
+    ]
+
+    ranked_items = [
+        {
+            "filename": str(row["filename"]),
+            "rank": idx,
+            "in_pick_burst": bool(row["in_pick_burst"]),
+        }
+        for idx, (_, row) in enumerate(undecided_review.iterrows(), start=1)
+    ]
+
+    return {
+        "pick_count": len(valid_picks),
+        "top_weights": top_weights[:3],
+        "ranked": ranked_items,
+    }
 
 
 @app.get("/api/inspector/{filename}")

@@ -126,6 +126,9 @@ python run_dashboard.py
 ```
 Open your browser to `http://localhost:8000` (or specify a custom port with `--port`, e.g., `python run_dashboard.py --port 8080`).
 
+- **Reject reason display**: Grid tiles and the Inspector sidebar surface the rule reason text (such as `Much softer than neighbouring shots`, `Eyes closed`, `Nearly black frame`, `Nearly white frame`) directly for `REJECT` photos.
+- **Rank by my picks (experimental, optional, off by default)**: Photos load in their default order. Once you have saved at least **8 `KEEP` decisions** in the dashboard, clicking **Rank by my picks (experimental)** in the top review toolbar calls `POST /api/rank` and reorders only the undecided `REVIEW` photos by similarity to your picks (decided photos and `REJECT` photos stay in place; it never rejects photos and never picks a "best frame" in a burst). On our test shoots, about half of the remaining keepers landed in the top 30% of the order (chance would be 30%), and on one shoot the gain was marginal. Click **Back to capture order** at any time to restore the initial order.
+
 ### 3. Rank by your favourites (experimental)
 After reviewing a shoot, you can train a lightweight per-shoot linear model on a few of your picks to bring similar `REVIEW` photos toward the top:
 
@@ -181,14 +184,13 @@ Runtime behavior is configured via `config.yml`. Legacy keys from v1 config file
 
 ## Privacy and network
 
-- **One-time model download**: `models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task` are downloaded once into `models/`. After those files exist locally, the pipeline runs and gives identical classification and feature results with network access completely blocked.
-- **MediaPipe Clearcut telemetry**: MediaPipe's native shared library includes an analytics component (Clearcut) that may periodically attempt to send usage statistics; there is no setting or environment variable in the MediaPipe Task API to turn it off. We inspected its compiled message schema (session, platform, latency, and invocation-count fields), though we did not verify packet payloads beyond our runtime network observations.
-- **Runtime observation**: During a full 720-photo run sampled every 5 seconds with `lsof -nP -i` across the process tree, no open remote host or port was observed (short-lived sockets opening and closing between 5-second polls cannot be seen by `lsof`), while `nettop` recorded `4,862` bytes out and `5,520` bytes in on the pipeline worker process (`nettop` does not expose remote hosts or payloads). On a 400-photo subset run with network blocked, the run completed identically to an online run and MediaPipe logged Clearcut upload failures (`Failed to send to clearcut: INTERNAL: ...`).
-- **Strictly offline execution**: To guarantee zero outbound traffic, run the pipeline with OS-level network blocking—for example on macOS with `sandbox-exec`:
+- **One-time model download**: `models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task` are downloaded once into `models/`. After those files exist locally, the pipeline runs and produces identical classification and feature results with network access blocked.
+- **MediaPipe logging attempts**: The MediaPipe library attempts to contact a Google logging service (Clearcut). We saw connection attempts fail when network access was blocked (`Failed to send to clearcut: INTERNAL: ...`), and saw about `4.9` KB out and `5.5` KB in during a 4-minute run with network allowed; we did not inspect what is sent, and there is no setting or environment variable to disable it.
+- **Strictly offline use**: To prevent any outbound traffic, block network access at the OS level—for example on macOS with `sandbox-exec`:
   ```bash
   sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/photos -o output
   ```
-  On other platforms (or system-wide on macOS), block outbound network access for the Python environment using your OS or local firewall.
+  On other platforms (or system-wide on macOS), block outbound network access for Python with an OS or local firewall.
 
 ---
 

@@ -39,11 +39,10 @@ This document outlines the current known limitations, intentionally postponed fe
 - **Personalized Ranking (`culler.ranking`, Experimental)**: Requires at least 8 picks (16 recommended) and only reorders existing `REVIEW` candidates without rejecting photos. Across test shoots, performance varied from roughly half of remaining keeps landing in the top 30% (vs 30% chance) down to no clear gain over a simple sharpness baseline on smaller shoots.
 
 ## 8. Privacy and network
-- **One-time model downloads**: Both face models (`models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task`) download automatically on first run if absent. Once present in `models/`, all image processing runs locally and produces identical results with network access blocked.
-- **MediaPipe Clearcut telemetry**: MediaPipe's native C++ library embeds an analytics client (Clearcut) that may periodically attempt to upload usage statistics; MediaPipe's Task API provides no configuration option or environment variable to disable it. Inspection of the binary's protobuf definitions shows session, platform, latency, and invocation-count fields, though we did not inspect packet contents beyond our runtime observation.
-- **Observed runtime network activity**: Sampling a 720-photo run every 5 seconds with `lsof -nP -i` across the PID tree observed no open remote hosts or ports (short-lived sockets completing between 5-second polls are missed by `lsof`), whereas macOS `nettop` recorded `4,862` bytes out and `5,520` bytes in on the pipeline worker process (`nettop` does not expose remote hosts or payloads). Running a 400-photo subset for over 2 minutes with network blocked yielded identical classifications and emitted `Failed to send to clearcut: INTERNAL: ...` errors.
-- **Strictly offline operation**: Block outbound network access at the OS layer—for example on macOS via:
+- **One-time model downloads**: Both face models (`models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task`) download once into `models/` if absent. After they are downloaded, all analysis runs locally and produces identical results with network access blocked.
+- **MediaPipe logging attempts**: The MediaPipe library attempts to contact a Google logging service (Clearcut). We saw connection attempts fail when network access was blocked (`Failed to send to clearcut: INTERNAL: ...`) and observed about `4.9` KB out and `5.5` KB in during a 4-minute run with network allowed; we did not inspect what is sent, and there is no configuration option or environment variable to disable it.
+- **Strictly offline operation**: Block outbound network access at the OS level—for example on macOS via:
   ```bash
   sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/photos -o output
   ```
-  or by using a local firewall rule to deny network access for the Python interpreter.
+  or use a local OS firewall rule to deny network access for Python.

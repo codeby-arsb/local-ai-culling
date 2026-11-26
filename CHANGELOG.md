@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Dashboard "Rank by my picks (experimental)" & Reject Reasons**: Added read-only `POST /api/rank` in `src/culler/dashboard/feedback_server.py` (requiring at least 8 latest `KEEP` decisions, ranking undecided `REVIEW` photos via `culler.ranking.personalize` without altering `REJECT` or decided photos), plus an opt-in review toolbar button, dismissible accuracy-note banner, `"Back to capture order"` control, and visible `REJECT` reason labels in both the thumbnail grid and Inspector sidebar (`src/culler/dashboard/templates/index.html`).
 - **8x8 Tile Sharpness Metric (`tile_p90_sharpness`)**: Added `compute_tile_p90_sharpness` in `src/culler/ai/sharpness.py` (90th percentile of per-tile Laplacian variance across an 8x8 tile grid with integer boundaries via `numpy.linspace`) and stored `tile_p90_sharpness` on `ImageRecord`, metadata JSON files, and profiling CSVs.
 - **Ingestion Dotfile Skipping & Summary Logging**: `ingest_folder` now skips hidden dotfiles (`name.startswith(".")`, covering `.DS_Store` and AppleDouble `._*` files) and logs an INFO summary of skipped files grouped by extension.
 - **Exam Harness Enhancements (`scripts/lockbox_exam.py`)**: Added `--keeps-ignore-case`, `--dev`, non-image sidecar ignore reporting, multi-page `rejects_sheet_1.jpg..N.jpg` (30 tiles per sheet with both sharpness ratios), REVIEW-only ranking metrics alongside all-non-pick metrics, exact `R1` count/limit phrasing, and 4-decimal `K1`–`K3` reporting.
