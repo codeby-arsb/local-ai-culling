@@ -94,7 +94,7 @@ Optional and **off by default**; photos load in their default order. Once you sa
 
 ## Platform support
 
-Tested only on **macOS with Apple Silicon and Python 3.11**. Windows and Linux are untested for `2.0.0-rc1`.
+Full manual testing was done only on **macOS with Apple Silicon and Python 3.11**. GitHub Actions CI covers dependency installation, `ruff` linting, and the `35` unit tests on **Linux, macOS, and Windows**, plus an experimental synthetic-image pipeline smoke run on the same three systems. Windows and Linux are checked only by automated tests so far; reports are welcome.
 
 ---
 
