@@ -1,5 +1,6 @@
 import cv2
 import logging
+import math
 from pathlib import Path
 from typing import Optional
 import urllib.request
@@ -133,6 +134,40 @@ def analyze_blendshapes(blendshapes_categories):
     }
 
     return eye_state, eye_score, expr_type, expr_conf, raw_values
+
+
+def eyes_closed(
+    blink_left: Optional[float],
+    blink_right: Optional[float],
+    cfg=None,
+) -> bool:
+    """
+    Returns True when the mean of left/right blink scores meets closed_mean_threshold
+    and the minimum meets closed_min_threshold.
+    """
+    if blink_left is None or blink_right is None:
+        return False
+    bl = float(blink_left)
+    br = float(blink_right)
+    if math.isnan(bl) or math.isnan(br):
+        return False
+
+    if cfg is None:
+        mean_thresh = float(AppConfig.get("expression.closed_mean_threshold", 0.6))
+        min_thresh = float(AppConfig.get("expression.closed_min_threshold", 0.5))
+    elif isinstance(cfg, dict):
+        expr = cfg.get("expression", {}) if isinstance(cfg.get("expression"), dict) else {}
+        mean_thresh = float(
+            expr.get("closed_mean_threshold", cfg.get("closed_mean_threshold", 0.6))
+        )
+        min_thresh = float(
+            expr.get("closed_min_threshold", cfg.get("closed_min_threshold", 0.5))
+        )
+    else:
+        mean_thresh = float(cfg.get("expression.closed_mean_threshold", 0.6))
+        min_thresh = float(cfg.get("expression.closed_min_threshold", 0.5))
+
+    return ((bl + br) / 2.0) >= mean_thresh and min(bl, br) >= min_thresh
 
 
 def process_face_eye(record: ImageRecord) -> ImageRecord:

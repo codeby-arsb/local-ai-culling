@@ -28,5 +28,21 @@ This document outlines the current known limitations, intentionally postponed fe
 
 ## 6. Intentionally Postponed Features
 - Lightroom Classic Plugin integration.
-- Custom threshold tuning UI sliders (scoring thresholds such as KEEP >= 60 and REJECT < 40, as well as scoring weights, are currently hard-coded in `classification.py`; customizable scoring configuration is planned for v1.1).
+- Custom threshold tuning UI sliders.
 - Video file culling.
+
+## 7. v2.0 Engine Limitations & Design Boundaries
+- **Deliberately Conservative "Soft Everywhere" Blur Rule (`crop_sharpness` & `tile_p90_sharpness`)**: A photo is rejected for blur only when *both* its central 50% crop ratio and its 8x8 tile 90th-percentile ratio fall below `rules.sharpness_ratio` (default `0.20`) relative to their 41-photo local capture-order medians. This design is deliberately conservative to protect sharp off-center subjects in event and group photography, and typically rejects 0 to 5 percent of a shoot. Extremely blurred shots near other blurred shots in long continuous sequences will remain in `REVIEW` if the local median itself is low.
+- **Single-Face Blink Reject Rule**: Closed-eyes rejection intentionally applies only when `face_count == 1`, `mean(blink_left, blink_right) >= 0.6`, `min(blink_left, blink_right) >= 0.5`, and `smile_mean < 0.4`. Group photos with 2 or more detected faces are never auto-rejected for blinking so candid multi-person moments are preserved.
+- **Validation Evidence Scope**: The v2 thresholds (`rules.sharpness_ratio = 0.20`, `rules.sharpness_window = 41`, `faces.detector_score = 0.7`) were developed and evaluated across three real portrait and event shoots (1,065 total photos, 132 photographer keeps). Performance on other genres (wildlife, sports, astrophotography) has not been formally benchmarked yet.
+- **Best-Frame Selection Removed**: Automated burst ranking and `KEEP` selection were removed in v2 because evaluation against real photographer selections showed technical burst-ranking heuristics performed no better than random chance. Bursts remain grouped for human selection in the dashboard.
+- **Personalized Ranking (`culler.ranking`, Experimental)**: Requires at least 8 picks (16 recommended) and only reorders existing `REVIEW` candidates without rejecting photos. Across test shoots, performance varied from roughly half of remaining keeps landing in the top 30% (vs 30% chance) down to no clear gain over a simple sharpness baseline on smaller shoots.
+
+## 8. Privacy and network
+- **One-time model downloads**: Both face models (`models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task`) download once into `models/` if absent. After they are downloaded, all analysis runs locally and produces identical results with network access blocked.
+- **MediaPipe logging attempts**: The MediaPipe library attempts to contact a Google logging service (Clearcut). We saw connection attempts fail when network access was blocked (`Failed to send to clearcut: INTERNAL: ...`) and observed about `4.9` KB out and `5.5` KB in during a 4-minute run with network allowed; we did not inspect what is sent, and there is no configuration option or environment variable to disable it.
+- **Strictly offline operation**: Block outbound network access at the OS level—for example on macOS via:
+  ```bash
+  sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/photos -o output
+  ```
+  or use a local OS firewall rule to deny network access for Python.

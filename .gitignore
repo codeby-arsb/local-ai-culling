@@ -46,11 +46,15 @@ metadata/
 # Contact Sheets & Embeddings
 contact_sheets/
 culling_contact_sheets/
+culling_dev_runs/
+culling_exam*/
 *contact_sheet*.jpg
 *contact_sheet*.jpeg
 *contact_sheet*.png
+rejects_sheet*.jpg
 *.npy
 *.npz
+*.bundle
 
 # Models
 *.pt

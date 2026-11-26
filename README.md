@@ -1,190 +1,115 @@
 # Local AI Culling
 
-Local AI Culling is an open-source, cross-platform, privacy-first AI-assisted image culling application built specifically for professional photographers. It analyzes your raw photo shoots, groups bursts, detects duplicates, evaluates technical quality (focus, noise, expressions, experimental horizon tilt), and automatically organizes your images into `KEEP`, `REVIEW`, and `REJECT` folders so you can immediately begin editing your best work in Adobe Lightroom or your preferred editor.
+A local image-culling tool for photographers that separates clear technical defects (`REJECT`) from candidate frames (`REVIEW`), groups bursts, and serves a browser dashboard for review without modifying or copying your original photos.
 
-The pipeline runs fully offline on your own local hardware after an initial one-time download of two model files (`yolov8n.pt` and `face_landmarker.task`), ensuring total client privacy and eliminating subscription fees.
+## What it does
+- Groups near-duplicate burst frames by capture time and perceptual similarity.
+- Flags obvious technical defects (`REJECT`) using three conservative rules (blur across the whole frame, extreme exposure, and non-smiling closed eyes on a single face) while keeping everything else in `REVIEW`.
+- Hardlinks results into `REVIEW/` and `REJECT/` folders (zero extra file copies) and opens a local review dashboard with optional ranking by your picks.
 
-## Platform & Hardware Support
-
-Local AI Culling is engineered with a single, unified codebase that runs seamlessly across platforms with automatic, platform-neutral hardware acceleration:
-
-| Operating System | Architecture | Hardware Acceleration | Runtime Fallback |
-| :--- | :--- | :--- | :--- |
-| **Windows** | `x86_64` | NVIDIA CUDA (where available) | Universal CPU |
-| **macOS** | Apple Silicon (`arm64`) / Intel | Apple Metal / MPS (Metal Performance Shaders) | ARM NEON / CPU |
-| **Linux** | `x86_64` / `arm64` | NVIDIA CUDA (where available) | Universal CPU |
+## What it does not do
+- **No best-frame choice**: Automated burst ranking and `KEEP` selection were removed because technical scores did not reliably beat random choice inside a burst.
+- **No taste verdict**: The engine never discards photos for composition, lighting style, or borderline sharpness.
+- **Not a replacement for reviewing**: Every `REVIEW` frame (typically 95–100% of a shoot) still needs your eye; the tool only helps clear obvious rejects and surface frames similar to your picks.
 
 ---
 
-## Features
+## Results so far
 
-- **Duplicate Detection**: Groups visually identical photos taken moments apart.
-- **Burst Detection & Ranking**: Identifies high-speed bursts and automatically selects the single best frame.
-- **Intelligent Classification**: Sorts images into `KEEP`, `REVIEW`, and `REJECT` based on rule-based quality evaluation.
-- **Expression Intelligence**: Understands facial semantics (e.g., closed eyes, blinking, awkward mouth shapes) to avoid penalizing natural smiles and laughing while flagging ruined shots.
-- **Image Editability Engine**: Simulates shadow and highlight recovery on the raw preview to estimate real-world editability (penalizing noise and color degradation).
-- **Scene Intelligence**: Detects environmental and subject context (e.g., weddings, portraits, low-light).
-- **Horizon Tilt Check (Experimental)**: Evaluates horizontal horizon alignment; defaults to a neutral score when no horizon is detected and does not affect KEEP/REVIEW/REJECT decisions.
-- **Photographer Feedback Dashboard**: A local web interface to review decisions and understand exactly *why* the AI made a decision.
-- **Hardlink Export Engine**: Instantly creates organized output folders using zero-byte storage hardlinks across Windows drives and POSIX filesystem devices. The original files are never duplicated or modified.
-- **Explainable Decisions**: Transparent scoring. No black-box AI magic—you can see exactly why a photo was rejected.
+| Shoot | Description | Photos | Keeps | Rejected | Keeps in REJECT | Ranking after 16 picks (`AUC`, top-30% keeper recall) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **Shoot A** | Candid portraits | `237` | `42` | `4` (`1.7%`) | `0` | `AUC 0.70`, `58%` of remaining keepers in the top 30% |
+| **Shoot B** | Group portraits | `108` | `38` | `4` (`3.7%`) | `0` | `AUC 0.58`, `35%` |
+| **Shoot C** | Event photos with a few RAW files | `720` | `52` | `33` (`4.6%`) | `0` | `AUC 0.61`, `48%` |
 
-## Screenshot Gallery
-
-### Dashboard Overview (Browser Mode)
-![Dashboard Overview](docs/screenshots/browser_mode.png)
-
-### Scene Intelligence (Inspector Mode)
-![Scene Intelligence](docs/screenshots/inspector_mode.png)
-
-### KEEP Folder View
-![Keep View](docs/screenshots/keep_view.png)
-
-### REVIEW Folder View
-![Review View](docs/screenshots/review_view.png)
-
-### REJECT Folder View
-![Reject View](docs/screenshots/reject_view.png)
-
-### Hardlinked Export Structure
-![Export Structure](docs/screenshots/export_structure.png)
-```text
-output/
-├── KEEP/
-├── REVIEW/
-├── REJECT/
-├── final_export.csv
-└── session.json
-```
+- The blur rule was adjusted after looking at Shoot C, so the reject results above are not an independent test and a fresh-shoot check is still pending.
+- Ranking numbers come from cross-validation with picks chosen at random from the photographer's keeps, so real use (where the first picks are not random) may differ.
+- Chance for "top 30%" is `30%`; `AUC 0.5` means no better than chance.
 
 ---
 
-## Architecture
+## Quick start
 
-Local AI Culling operates as a highly modular pipeline. 
-
-```mermaid
-graph TD
-    A[Image Ingestion] --> B[Technical Analysis]
-    B --> C[Duplicate Detection]
-    C --> D[Burst Ranking]
-    D --> E[Classification]
-    E --> F[Scene Intelligence]
-    F --> G[Export Engine]
-    G --> H[Feedback Dashboard]
-    
-    subgraph TA [Technical Analysis]
-    B1(Blur & Focus)
-    B2(Horizon Tilt - Experimental)
-    B3(Subject Quality)
-    B4(Face & Eye State)
-    B5(Editability Engine)
-    end
-    B -.-> TA
-```
-
-### Session Management
-The dashboard includes an automated Session Management engine. When the pipeline processes a new directory, it generates a deterministic `session.json` based on the dataset name and filenames. When the feedback dashboard launches, it compares this session against previous feedback files. If it detects a new photography assignment, it safely archives the older feedback to prevent data collisions, ensuring that photographers can seamlessly review multiple consecutive shoots without manual cleanup.
-
-## Installation
-
-### Prerequisites
-- **Python**: 3.11 recommended (Python 3.10+ supported).
-- **Storage**: SSD highly recommended for fast preview reading and zero-byte hardlink exports.
-
-### Setup
-1. **Clone the repository:**
+1. **Install dependencies** (Python 3.11 recommended):
    ```bash
    git clone https://github.com/codeby-arsb/local-ai-culling.git
    cd local-ai-culling
-   ```
-
-2. **Create a virtual environment:**
-   ```bash
-   # macOS / Linux
    python3 -m venv .venv
    source .venv/bin/activate
-
-   # Windows
-   python -m venv .venv
-   .venv\Scripts\activate
-   ```
-
-3. **Install dependencies:**
-   ```bash
    pip install -r requirements.txt
    ```
+   On first run, two models download automatically into `models/` (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`).
 
-4. **Model Placement:**
-   Models will download automatically on first run into `models/`. For a fully offline workflow from the start, manually download and place the required model files into the `models/` directory (or the project root):
-   - `models/yolov8n.pt` (Ultralytics YOLOv8 nano model)
-   - `models/face_landmarker.task` (MediaPipe FaceLandmarker model; download from `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`)
+2. **First run** (creates `output/` with hardlinks, metadata, and CSVs):
+   ```bash
+   python main.py -i path/to/photos -o output
+   ```
 
-## Usage
+3. **Open the dashboard**:
+   ```bash
+   python run_dashboard.py --output output --port 8000
+   ```
+   Then open `http://localhost:8000` (default `--port` is `8000`).
 
-### 1. Running the Pipeline
-Run the culling engine on a folder of photographs:
-
-```bash
-python main.py -i path/to/your/photos -o output
-```
-This will analyze the photos and create the final `KEEP`, `REVIEW`, and `REJECT` folders via hardlinks.
-
-### 2. Launching the Dashboard
-To review the results visually:
-
-```bash
-python run_dashboard.py
-```
-Open your browser to `http://localhost:8000` (or specify a custom port with `--port`, e.g., `python run_dashboard.py --port 8080`).
+4. **Ranking CLI (optional)**:
+   ```bash
+   python -m culler.ranking --output output --picks picks.txt --out output/ranking.csv
+   ```
+   (`picks.txt` lists one picked filename per line.)
 
 ---
 
-## Project Structure
+## How the three reject rules work
 
-- `src/culler/ai/`: Core AI and scoring models (blur, composition, face/eye, editability, duplicate detection).
-- `src/culler/engine/`: System engine (pipeline orchestration, configuration loading, caching).
-- `src/culler/engine/io/`: File ingestion, JSON/CSV exports, visual export, and preview generation.
-- `src/culler/engine/analysis/`: Profiling and metadata utilities.
-- `src/culler/dashboard/`: Local web dashboard interface (`feedback_server.py`) and HTML templates.
-- `tests/`: Smoke tests and module linkage tests.
-- `docs/`: System documentation, phase plans, and architectural walk-throughs.
-- `models/`: Directory for required machine learning weights (`.pt`, `.task`).
-- `output/`: Default directory for hardlinked output and runtime metadata.
+Configured in [`config.yml`](config.yml):
 
----
-
-## Configuration
-
-Runtime behavior is configured via `config.yml`.
-
-> **Note on Classification Scoring**: The core classification scoring thresholds (REJECT below 40.0, KEEP at 60.0 and above) and penalty weights are currently hard-coded in `src/culler/ai/classification.py`. Full user-customizable scoring weights and thresholds are planned for v1.1.
-
-### Configurable Settings (`config.yml`):
-- **`expression`**:
-  - `closed_threshold` (default: 0.6): Blink score threshold above which eyes are classified as closed.
-  - `mid_blink_threshold` (default: 0.35): Threshold above which eyes are flagged as Mid Blink.
-  - `mid_blink_threshold_when_smiling` (default: 0.5): Relaxed threshold when the subject is smiling (smile score > 0.4) to avoid penalizing natural laughter and squinting.
-- **`confidence`**: Sigmoid calibration parameters (`midpoint_keep: 60`, `midpoint_reject: 40`, `steepness: 0.11`, `burst_cap: 55`).
-- **`export.mode`**: Choose between `hardlink` (default, zero extra storage) or `copy`.
-- **`modules`**: Toggles for enabling/disabling individual analysis modules (`confidence_engine`, `eye_state`, `semantic_composition`).
+1. **"Soft everywhere" blur (`rules.sharpness_ratio: 0.20`, `rules.sharpness_window: 41`)**:
+   Computes Laplacian variance on the central 50% crop (`crop_sharpness`) and the 90th percentile across an 8×8 tile grid (`tile_p90_sharpness`). Rejects (`Much softer than neighbouring shots`) only when **both** ratios against their 41-photo local capture-order medians fall below `0.20`. Deliberately conservative—typically rejects 0% to 5% of a shoot—so sharp off-center subjects with blurred backgrounds stay in `REVIEW`.
+2. **Extreme exposure (`rules.brightness_min: 12`, `rules.brightness_max: 245`)**:
+   Rejects frames whose mean preview brightness falls below `12` (`Nearly black frame`) or above `245` (`Nearly white frame`).
+3. **Single-face non-smiling closed eyes (`faces.detector_score: 0.7`, `faces.max_side: 3000`, `expression.closed_mean_threshold: 0.6`, `expression.closed_min_threshold: 0.5`)**:
+   Runs YuNet face detection and upscaled MediaPipe FaceLandmarker blendshapes. Rejects (`Eyes closed`) only when `face_count == 1`, `mean(blink_left, blink_right) >= 0.6`, `min(blink_left, blink_right) >= 0.5`, and `smile_mean < 0.4`. Multi-face photos (`face_count >= 2`) are never auto-rejected for blinking.
 
 ---
 
-## Documentation
+## Rank by your picks (experimental)
 
-For a deeper dive into the engineering and design philosophy behind Local AI Culling, see:
-- [Implementation Walkthrough](docs/phases/Walkthrough.md)
-- [Architecture Proposal](docs/architecture/Architecture.md)
-- [Validation Reports](docs/validation/Validation_Report.md)
-- [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+Optional and **off by default**; photos load in their default order. Once you save at least **8 `KEEP` decisions** in the dashboard (16 recommended for steadier weights), clicking **Rank by my picks (experimental)** calls `POST /api/rank` to fit a lightweight L2 logistic regression on 7 facial/expression summary features (`culler.ranking.personalize`) and reorders only the undecided `REVIEW` photos. `REJECT` and already-decided photos keep their places, and **Back to capture order** restores the initial order.
 
 ---
 
-## Roadmap
+## Privacy and network
 
-Check out the [ROADMAP.md](docs/ROADMAP.md) for a summary of completed milestones (like Expression Intelligence and the Editability Engine) and a look at our future goals.
+- **One-time model download**: `models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task` are downloaded once into `models/`. After those files exist locally, the pipeline runs and produces identical classification and feature results with network access blocked.
+- **MediaPipe logging attempts**: The MediaPipe library attempts to contact a Google logging service (Clearcut). We saw connection attempts fail when network access was blocked (`Failed to send to clearcut: INTERNAL: ...`), and saw about `4.9` KB out and `5.5` KB in during a 4-minute run with network allowed; we did not inspect what is sent, and there is no setting or environment variable to disable it.
+- **Strictly offline use**: To prevent any outbound traffic, block network access at the OS level—for example on macOS with `sandbox-exec`:
+  ```bash
+  sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/photos -o output
+  ```
+  On other platforms (or system-wide on macOS), block outbound network access for Python with an OS or local firewall.
 
-## License
+---
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+## Platform support
+
+Tested only on **macOS with Apple Silicon and Python 3.11**. Windows and Linux are untested for `2.0.0-rc1`.
+
+---
+
+## Limitations
+
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for current design boundaries, dataset scaling notes, and validation scope.
+
+---
+
+## Licence and third-party notices
+
+This project is released under the MIT Licence ([LICENSE](LICENSE)). Runtime dependency and pretrained model licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## Contributing
+
+If the tool misses an obvious defect or rejects a frame you wanted to keep, please open an issue with:
+- Shoot size, keep count, reject count, and how many keeps landed in `REJECT`.
+- Which rule fired (`Much softer than neighbouring shots`, `Eyes closed`, brightness, or missed blink) alongside an anonymised example row (`classification.csv` metrics such as `crop_sharpness`, `tile_p90_sharpness`, `face_count`, `blink_left`, `blink_right`, `smile_mean`) rather than client photographs or personal paths.

@@ -16,15 +16,37 @@
         #browser-container { flex: 1; display: none; flex-direction: column; overflow: hidden; background: #0a0a0a; }
         body.light-theme #browser-container { background: #f0f0f0; }
         
-        #browser-stats { padding: 10px 20px; background: #1a1a1a; color: #aaa; font-size: 0.9em; border-bottom: 1px solid #333; }
+        #browser-stats { padding: 10px 20px; background: #1a1a1a; color: #aaa; font-size: 0.9em; border-bottom: 1px solid #333; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
         body.light-theme #browser-stats { background: #e0e0e0; border-bottom: 1px solid #ccc; color: #555; }
-        
+        .toolbar-actions { display: flex; align-items: center; gap: 8px; }
+        .btn-toolbar { padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.9em; border: 1px solid #555; background: #2c2c2c; color: #f0f0f0; }
+        .btn-toolbar:hover { background: #3c3c3c; }
+        .btn-toolbar.primary { background: #007acc; border-color: #0098ff; color: #fff; font-weight: bold; }
+        .btn-toolbar.primary:hover { background: #0066ad; }
+        body.light-theme .btn-toolbar { background: #fff; color: #111; border-color: #bbb; }
+        body.light-theme .btn-toolbar.primary { background: #007acc; color: #fff; }
+
+        #rank-banner { display: none; padding: 10px 20px; background: #1d2b38; border-bottom: 1px solid #2b4c6b; color: #e2eef9; font-size: 0.85em; justify-content: space-between; align-items: flex-start; gap: 12px; }
+        body.light-theme #rank-banner { background: #e7f3ff; border-bottom-color: #9ec5ea; color: #0f2b46; }
+        #rank-banner .banner-close { background: transparent; border: none; color: inherit; font-size: 1.1em; cursor: pointer; padding: 0 4px; }
+        #rank-toast { position: fixed; top: 16px; right: 20px; z-index: 2000; display: none; background: #2d1b1e; color: #ffd2d6; border: 1px solid #a94442; padding: 10px 16px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); font-size: 0.9em; max-width: 360px; }
+        body.light-theme #rank-toast { background: #fdecea; color: #7f1d1d; border-color: #f5c2c0; }
+
         #thumbnail-grid { flex: 1; overflow-y: auto; padding: 20px; display: grid; gap: 15px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-content: start; grid-auto-rows: max-content; }
         
-        .thumb-item { position: relative; border-radius: 4px; border: 2px solid transparent; cursor: pointer; background: #1a1a1a; aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; }
-        .thumb-item img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        .thumb-item { position: relative; border-radius: 4px; border: 2px solid transparent; cursor: pointer; background: #1a1a1a; aspect-ratio: 1/1; display: flex; flex-direction: column; align-items: center; justify-content: space-between; overflow: hidden; padding: 6px; box-sizing: border-box; }
+        body.light-theme .thumb-item { background: #fff; border-color: #ddd; }
+        .thumb-item img { max-width: 100%; flex: 1; min-height: 0; object-fit: contain; display: block; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
         .thumb-item.selected { outline: 3px solid #007acc; outline-offset: 2px; box-shadow: 0 0 10px rgba(0,122,204,0.5); z-index: 10; }
         .thumb-item.winner { border-color: #50cd32; }
+        .thumb-meta { width: 100%; font-size: 0.72em; margin-top: 4px; text-align: center; line-height: 1.25; }
+        .thumb-name { color: #ccc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        body.light-theme .thumb-name { color: #333; }
+        .thumb-reject-reason { color: #ff8a80; background: rgba(220, 20, 60, 0.16); border-radius: 3px; padding: 2px 4px; margin-top: 2px; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        body.light-theme .thumb-reject-reason { color: #b71c1c; background: rgba(220, 20, 60, 0.12); }
+        .thumb-rank-tag { position: absolute; top: 6px; left: 6px; background: rgba(0, 122, 204, 0.9); color: #fff; font-size: 0.72em; font-weight: bold; padding: 2px 6px; border-radius: 3px; }
+        .reject-reason-box { margin-top: 6px; padding: 6px 8px; background: rgba(220, 20, 60, 0.15); border-left: 3px solid #dc143c; color: #ff9a9e; font-size: 0.85em; border-radius: 3px; display: none; }
+        body.light-theme .reject-reason-box { color: #9c1421; background: #fde8ea; }
         
         
         #transform-wrapper { position: relative; width: 100%; height: 100%; transform-origin: 0 0; }
@@ -103,10 +125,26 @@
 </head>
 <body>
 
+    <div id="rank-toast" role="alert"></div>
+
     <div id="main-content">
+        <div id="browser-stats">
+            <span id="browser-stats-text">Loading...</span>
+            <div class="toolbar-actions">
+                <button id="btn-rank-picks" class="btn-toolbar primary" type="button" onclick="rankByPicks()">Rank by my picks (experimental)</button>
+                <button id="btn-restore-order" class="btn-toolbar" type="button" onclick="restoreCaptureOrder()" style="display: none;">Back to capture order</button>
+            </div>
+        </div>
+        <div id="rank-banner">
+            <div>
+                <div id="rank-banner-meta" style="font-weight: bold; margin-bottom: 4px;"></div>
+                <div id="rank-banner-note">Experimental. Sorted by similarity to your picks. After 16 picks on three test shoots, 35% to 58% of the remaining keepers landed in the top 30% of the order (chance would be 30%); with 8 picks results were somewhat weaker. It never rejects photos and does not choose the best frame in a burst.</div>
+            </div>
+            <button class="banner-close" type="button" aria-label="Dismiss banner" onclick="dismissRankBanner()">&times;</button>
+        </div>
+
         <!-- Browser Mode -->
         <div id="browser-container">
-            <div id="browser-stats">Loading...</div>
             <div id="thumbnail-grid"></div>
         </div>
         
@@ -147,6 +185,7 @@
             <div style="margin-bottom: 10px;">
                 <span class="value" id="ai-class">...</span>
             </div>
+            <div class="reject-reason-box" id="reject-reason-box"></div>
             <div class="info-row" id="confidence-row" style="display:none;">
                 <span class="info-label">AI Confidence:</span> 
                 <span class="badge" id="ai-confidence"></span>
@@ -168,7 +207,7 @@
                 </div>
                 <div style="margin-bottom: 10px;">
                     <div style="font-weight: bold; color: #aaa; margin-bottom: 5px; font-size: 0.85em; text-transform: uppercase;">Scene</div>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-subjects" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Subjects</label>
+                    <label style="display:none;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-subjects" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Subjects</label>
                     <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Focus</label>
                     <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Exposure</label>
                 </div>
@@ -260,6 +299,17 @@
         let pendingDecision = null;
         let selectedReason = null;
 
+        let zoomLevel = 1;
+        let transX = 0;
+        let transY = 0;
+        let isDragging = false;
+        let startX = 0;
+        let startY = 0;
+
+        let isRanked = false;
+        let rankMap = new Map();
+        let toastTimer = null;
+
         let reviewStartTime = Date.now();
         
         const demotionReasons = ["Closed Eyes", "Bad Expression", "Excessive Noise", "Missed Focus", "Motion Blur", "Foreground Distraction", "Composition Issue", "Exposure Problem", "Multiple Subjects", "Wrong Subject", "Other"];
@@ -279,6 +329,13 @@
             const res = await fetch('/api/images');
             const data = await res.json();
             allImages = data.images;
+            allImages.forEach((img, idx) => {
+                img._defaultOrder = idx;
+            });
+            isRanked = false;
+            rankMap = new Map();
+            document.getElementById('btn-restore-order').style.display = 'none';
+            document.getElementById('rank-banner').style.display = 'none';
             totalStats.total = data.total;
             
             // Remap Burst IDs and filter single images
@@ -324,12 +381,86 @@
             }
         }
         
+        function extractRejectReasons(img) {
+            const raw = String(img.Reasons || img.classification_reasons || '').trim();
+            if (!raw) return [];
+            const parts = raw.split('|').map(s => s.trim()).filter(Boolean);
+            const warnings = parts
+                .filter(p => !p.startsWith('✓'))
+                .map(p => p.replace(/^⚠\s*/, '').trim())
+                .filter(Boolean);
+            return Array.from(new Set(warnings));
+        }
+
+        function showRankToast(message) {
+            const toast = document.getElementById('rank-toast');
+            toast.innerText = message;
+            toast.style.display = 'block';
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => { toast.style.display = 'none'; }, 5000);
+        }
+
+        function dismissRankBanner() {
+            document.getElementById('rank-banner').style.display = 'none';
+        }
+
+        async function rankByPicks() {
+            try {
+                const res = await fetch('/api/rank', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) {
+                    showRankToast(data.message || data.detail || data.error || 'Could not rank photos.');
+                    return;
+                }
+
+                rankMap = new Map();
+                (data.ranked || []).forEach(item => {
+                    rankMap.set(item.filename, item);
+                });
+
+                const slotIndices = [];
+                const toSort = [];
+                allImages.forEach((img, idx) => {
+                    if (img.classification === 'REVIEW' && rankMap.has(img.filename)) {
+                        slotIndices.push(idx);
+                        toSort.push(img);
+                    }
+                });
+
+                toSort.sort((a, b) => rankMap.get(a.filename).rank - rankMap.get(b.filename).rank);
+                slotIndices.forEach((slotIdx, i) => {
+                    allImages[slotIdx] = toSort[i];
+                });
+
+                isRanked = true;
+                document.getElementById('btn-restore-order').style.display = 'inline-block';
+                const weightsText = (data.top_weights && data.top_weights.length > 0)
+                    ? data.top_weights.join(', ')
+                    : 'none';
+                document.getElementById('rank-banner-meta').innerText =
+                    `Based on ${data.pick_count} picks · Leaning on right now (changes with your picks): ${weightsText}`;
+                document.getElementById('rank-banner').style.display = 'flex';
+                applyFilters();
+            } catch (e) {
+                showRankToast('Failed to contact ranking endpoint.');
+            }
+        }
+
+        function restoreCaptureOrder() {
+            allImages.sort((a, b) => (a._defaultOrder ?? 0) - (b._defaultOrder ?? 0));
+            isRanked = false;
+            rankMap = new Map();
+            document.getElementById('btn-restore-order').style.display = 'none';
+            document.getElementById('rank-banner').style.display = 'none';
+            applyFilters();
+        }
+
         function updateBrowserStats() {
             if (!totalStats) return;
             const keep = allImages.filter(i => i.classification === 'KEEP').length;
             const review = allImages.filter(i => i.classification === 'REVIEW').length;
             const reject = allImages.filter(i => i.classification === 'REJECT').length;
-            document.getElementById('browser-stats').innerHTML = 
+            document.getElementById('browser-stats-text').innerHTML = 
                 `${allImages.length} Images | <span style="color:#50cd32">KEEP: ${keep}</span> | <span style="color:#ffd700">REVIEW: ${review}</span> | <span style="color:#dc143c">REJECT: ${reject}</span>`;
         }
         
@@ -348,15 +479,38 @@
             images.forEach((img, idx) => {
                 const div = document.createElement('div');
                 div.className = 'thumb-item' + (idx === currentIndex ? ' selected' : '');
-                const burstFilter = document.getElementById('filter-burst').value;
-                if (burstFilter !== 'ALL' && (img.is_best_frame === 'Yes' || img.is_best_frame === true)) div.classList.add('winner');
                 div.id = 'thumb-' + idx;
                 
                 const imgEl = document.createElement('img');
                 imgEl.src = `/api/images/${img.filename}?mode=preview`;
                 imgEl.loading = 'lazy';
-                
                 div.appendChild(imgEl);
+
+                if (isRanked && img.classification === 'REVIEW' && rankMap.has(img.filename)) {
+                    const rankTag = document.createElement('div');
+                    rankTag.className = 'thumb-rank-tag';
+                    rankTag.innerText = `#${rankMap.get(img.filename).rank}`;
+                    div.appendChild(rankTag);
+                }
+
+                const metaDiv = document.createElement('div');
+                metaDiv.className = 'thumb-meta';
+                const nameDiv = document.createElement('div');
+                nameDiv.className = 'thumb-name';
+                nameDiv.innerText = img.filename;
+                nameDiv.title = img.filename;
+                metaDiv.appendChild(nameDiv);
+
+                if (img.classification === 'REJECT') {
+                    const reasons = extractRejectReasons(img);
+                    const reasonText = reasons.length > 0 ? reasons.join(', ') : 'REJECT';
+                    const reasonDiv = document.createElement('div');
+                    reasonDiv.className = 'thumb-reject-reason';
+                    reasonDiv.innerText = reasonText;
+                    reasonDiv.title = reasonText;
+                    metaDiv.appendChild(reasonDiv);
+                }
+                div.appendChild(metaDiv);
                 
                 div.onclick = () => selectThumbnail(idx);
                 div.ondblclick = () => { selectThumbnail(idx); document.getElementById('view-mode').value = 'single'; changeViewMode(); };
@@ -421,7 +575,7 @@
             
             burstImages.forEach(bImg => {
                 const div = document.createElement('div');
-                div.className = 'burst-thumb' + ((bImg.is_best_frame === 'Yes' || bImg.is_best_frame === true) ? ' winner' : '');
+                div.className = 'burst-thumb';
                 
                 // If it's the current image, give it a blue outline independent of the winner border
                 if (bImg.filename === currentImg.filename) {
@@ -538,16 +692,9 @@
             });
             
             updateBurstCounter();
+            updateBrowserStats();
             currentIndex = 0;
             if (images.length > 0) {
-                // If a specific burst is selected, try to find the winner
-                if (burstFilter !== 'ALL') {
-                    const winnerIdx = images.findIndex(img => img.is_best_frame === 'Yes' || img.is_best_frame === true);
-                    if (winnerIdx !== -1) {
-                        currentIndex = winnerIdx;
-                    }
-                }
-                
                 viewer.style.display = 'flex';
                 if (viewMode === 'single') {
                     loadImage(currentIndex);
@@ -566,7 +713,7 @@
                 viewer.style.display = 'none';
                 svgLayer.style.display = 'none';
                 document.getElementById('ai-class').innerText = "---";
-                document.getElementById('ai-confidence').style.display = 'none';
+                document.getElementById('confidence-row').style.display = 'none';
                 if (viewMode !== 'single') renderBrowserGrid();
             }
             updateProgress();
@@ -801,6 +948,16 @@
             const aiClass = document.getElementById('ai-class');
             aiClass.innerText = img.classification;
             aiClass.className = 'value ' + img.classification.toLowerCase();
+
+            const reasonBox = document.getElementById('reject-reason-box');
+            const reasons = extractRejectReasons(img);
+            if (img.classification === 'REJECT' && reasons.length > 0) {
+                reasonBox.innerText = `Reason: ${reasons.join(' | ')}`;
+                reasonBox.style.display = 'block';
+            } else {
+                reasonBox.innerText = '';
+                reasonBox.style.display = 'none';
+            }
             
             const confBadge = document.getElementById('ai-confidence');
             const confRow = document.getElementById('confidence-row');

@@ -1,7 +1,8 @@
-from enum import Enum
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
 from datetime import datetime
+from enum import Enum
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
 
 
 class ClassificationType(str, Enum):
@@ -23,7 +24,7 @@ class ExifData(BaseModel):
 
 class ImageRecord(BaseModel):
     # --- System Metadata ---
-    analysis_version: str = "1.0"
+    analysis_version: str = "2.0"
     processing_timestamp: Optional[datetime] = None
 
     # --- File Information ---
@@ -37,17 +38,16 @@ class ImageRecord(BaseModel):
     # --- EXIF Metadata ---
     exif: ExifData = Field(default_factory=ExifData)
 
-    # --- Classification ---
-    classification: ClassificationType = ClassificationType.UNCLASSIFIED
-    classification_reasons: List[str] = Field(default_factory=list)
+    # --- 1. v2 Preview Quality Metrics ---
+    crop_sharpness: Optional[float] = None
+    tile_p90_sharpness: Optional[float] = None
+    mean_brightness: Optional[float] = None
 
-    # --- 1. Technical Metrics (Blur, Exposure, Noise) ---
+    # Legacy technical metrics (kept optional for backward compatibility with inactive modules)
     blur_score: Optional[float] = None
     global_sharpness: Optional[float] = None
-    subject_sharpness: Optional[float] = None
     face_sharpness: Optional[float] = None
     eye_sharpness: Optional[float] = None
-
     underexposure_score: Optional[float] = None
     overexposure_score: Optional[float] = None
     luminance_noise: Optional[float] = None
@@ -61,23 +61,25 @@ class ImageRecord(BaseModel):
     recovery_noise: Optional[float] = None
     recovery_failure_reason: Optional[str] = None
 
-    # --- 2. Subject Metrics ---
-    subject_count: Optional[int] = None
-    primary_subject_method: Optional[str] = None
-    subject_confidence: Optional[float] = None
-    subject_area_percentage: Optional[float] = None
-    subject_visibility_score: Optional[float] = None
-    subject_boxes: List[Dict[str, Any]] = Field(default_factory=list)
-
-    # --- 3. Face Metrics ---
+    # --- 2. Face Metrics (YuNet + MediaPipe blendshapes) ---
     face_count: Optional[int] = None
+    has_face: bool = False
     face_confidence: Optional[float] = None
     face_boxes: List[Dict[str, Any]] = Field(default_factory=list)
     primary_face_index: Optional[int] = None
     number_of_faces: Optional[int] = None
     largest_face_ratio: Optional[float] = None
 
-    # --- 3.5 Expression Intelligence ---
+    smile_mean: Optional[float] = None
+    blink_max: Optional[float] = None
+    blink_left: Optional[float] = None
+    blink_right: Optional[float] = None
+    jaw_open_mean: Optional[float] = None
+    eye_squint_mean: Optional[float] = None
+    gaze_offset_mean: Optional[float] = None
+    brow_raise_mean: Optional[float] = None
+
+    # --- 2.5 Expression Intelligence ---
     eye_state: Optional[str] = None
     eye_state_score: Optional[float] = None
     expression_score: Optional[float] = None
@@ -85,29 +87,20 @@ class ImageRecord(BaseModel):
     expression_type: Optional[str] = None
     face_visibility_score: Optional[float] = None
     face_quality_score: Optional[float] = None
-
-    # Legacy fields
     eye_confidence: Optional[float] = None
 
-    # --- 4. Composition Metrics ---
+    # --- 3. Composition Metrics (inactive by default) ---
     tilt_angle: Optional[float] = None
     composition_score: Optional[float] = None
 
-    # --- 5. Duplicate Detection ---
+    # --- 4. Duplicate / Burst Grouping ---
     duplicate_group_id: Optional[str] = None
+    burst_size: Optional[int] = None
     perceptual_hash: Optional[str] = None
     similarity_score: Optional[float] = None
 
-    # --- 6. Burst Ranking ---
-    is_best_frame: bool = False
-    burst_rank_score: Optional[float] = None
-    burst_rank_position: Optional[int] = None
-    ranking_reasons: List[str] = Field(default_factory=list)
-
-    # --- 7. Classification ---
-    classification: Optional[str] = None
-    classification_score: Optional[float] = None
-    confidence_score: Optional[float] = None
+    # --- 5. Classification ---
+    classification: str = ClassificationType.UNCLASSIFIED.value
     classification_reasons: List[str] = Field(default_factory=list)
 
     # --- Telemetry ---
@@ -118,12 +111,9 @@ class ImageRecord(BaseModel):
     image_gray: Any = Field(default=None, exclude=True)
 
     def get_human_readable_reasons(self) -> str:
-        positives = []
-        warnings = []
+        positives: List[str] = []
+        warnings: List[str] = []
 
-        # Positives
-        if self.is_best_frame:
-            positives.append("✓ Burst Winner")
         if self.eye_state == "Open":
             positives.append("✓ Eyes Open")
         if self.editability_score is not None and self.editability_score >= -5.0:
@@ -136,12 +126,10 @@ class ImageRecord(BaseModel):
         if self.expression_type == "Smile":
             positives.append("✓ Smiling")
 
-        # Warnings
-        if self.blur_score is not None:
-            if self.blur_score >= 50.0:
-                warnings.append("⚠ Severe Blur")
-            elif self.blur_score >= 20.0:
-                warnings.append("⚠ Slight Motion Blur")
+        # Include explicit v2 rule reasons
+        for reason in self.classification_reasons:
+            warnings.append(f"⚠ {reason}")
+
         if self.luminance_noise is not None:
             if self.luminance_noise >= 30.0:
                 warnings.append("⚠ High Noise")
@@ -152,7 +140,8 @@ class ImageRecord(BaseModel):
         if self.overexposure_score is not None and self.overexposure_score > 15.0:
             warnings.append("⚠ Overexposed")
         if self.eye_state in ["Both Eyes Closed", "One Eye Closed", "Closed"]:
-            warnings.append("⚠ Eyes Closed")
+            if "⚠ Eyes closed" not in warnings:
+                warnings.append("⚠ Eyes Closed")
         if self.eye_state == "Mid Blink":
             warnings.append("⚠ Mid Blink")
         if self.expression_type == "Mouth Open":

@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.0.0-rc1 — 2026-11-26
+
+### Added
+- **YuNet Face Detection & High-Resolution Landmarks (`src/culler/ai/faces.py`)**: Replaced full-preview face detection with lazy-loaded OpenCV YuNet detection on orientation-corrected originals (capped at `faces.max_side`, cached previews for RAW) followed by upscaled MediaPipe FaceLandmarker crops and per-photo blendshape summaries (`smile_mean`, `blink_max`, `jaw_open_mean`, `eye_squint_mean`, `gaze_offset_mean`, `brow_raise_mean`, single-face `blink_left`/`blink_right`/`eye_state`).
+- **"Soft Everywhere" Blur Rule & `tile_p90_sharpness` (`src/culler/ai/sharpness.py`, `src/culler/ai/classification.py`)**: Added 8x8 tile 90th-percentile Laplacian variance (`tile_p90_sharpness`) stored on `ImageRecord`, metadata JSON, and profiling CSVs. Blur rejection now requires both central-crop ratio and tile-p90 ratio to drop below `rules.sharpness_ratio` (`0.20` default) relative to their 41-photo local capture-order medians.
+- **Single-Face Non-Smiling Eyes-Closed Rule**: Flags single-face frames whose mean/min blink scores exceed thresholds (`closed_mean_threshold: 0.6`, `closed_min_threshold: 0.5`) when not smiling (`smile_mean < 0.4`), never rejecting multi-face photos for blinking.
+- **Ingestion Dotfile Filtering & Summary Logging (`src/culler/engine/io/ingestion.py`)**: Skips hidden files whose names start with `.` (covering `.DS_Store` and AppleDouble `._*` files) and logs a single INFO summary of ingested and skipped counts by extension.
+- **Dashboard Original-Image Serving, Visible Reject Reasons, & Optional Ranking by Picks (`src/culler/dashboard/`)**: Fixed original JPEG serving (`?mode=original` vs preview fallback for RAW), displayed `REJECT` rule reasons on grid tiles and in the Inspector sidebar, and added read-only `POST /api/rank` plus the opt-in `"Rank by my picks (experimental)"` toolbar button (`"Back to capture order"` restores initial order).
+- **Optional Ranking Module (`culler.ranking`) & Scripts**: Added `src/culler/ranking/` (`python -m culler.ranking`), `scripts/eval_v2_rules.py`, `scripts/eval_ranking.py`, and `scripts/lockbox_exam.py` (with `--keeps-ignore-case`, `--dev`, multi-page `rejects_sheet_*.jpg`, and REVIEW-only ranking evaluation).
+- **Third-Party Notices & Privacy Documentation**: Added `THIRD_PARTY_NOTICES.md`, expanded `.gitignore` for local outputs, and added the `Privacy and network` section in `README.md` and `docs/KNOWN_LIMITATIONS.md`.
+
+### Changed
+- **v2 Safe-Reject Classification (`REJECT` / `REVIEW` only)**: Replaced heuristic quality scoring with three clear-defect rejection rules; the engine no longer assigns `KEEP` decisions automatically and preserves bursts solely as `REVIEW` candidates for human selection.
+- **Configuration (`config.yml` & `AppConfig`)**: Set `rules.sharpness_ratio: 0.20`, `rules.sharpness_window: 41`, `faces:` settings (`detector_score: 0.7`, `max_side: 3000`), and tolerated legacy v1 keys without error.
+- **Version**: Bumped release candidate version to `2.0.0-rc1` (`2.0.0rc1` in `pyproject.toml`).
+
+### Removed
+- **Best-Frame Selection & Legacy Scoring Pipeline**: Removed `rank_burst_groups`, `is_best_frame`, `classification_score`, `confidence_score`, and active calls to legacy `blur`, `noise`, `exposure`, and `composition` scorers from the main pipeline.
+- **YOLO & Ultralytics**: Removed `src/culler/ai/subject.py`, `subject_*` fields, `yolov8n.pt` download logic, and `ultralytics` from `requirements.txt` and `pyproject.toml`.
+- **Research-Only Experiment Scripts**: Removed exploratory Stage 2/3 research scripts and their test suites from `v2-dev`.
+
+### Known limitations
+- **Blur rule calibration**: The `"soft everywhere"` blur threshold (`0.20`) was adjusted after inspecting Shoot C (`720` photos), so existing evaluation numbers on that shoot are not an independent lockbox check; a fresh held-back shoot test is pending.
+- **Ranking scope**: Requires at least `8` `KEEP` picks (`16` recommended); cross-validation results varied across shoots (`0.58` to `0.70` AUC at `16` picks) and random-pick cross-validation may differ from sequential picks in real interactive review.
+- **Network telemetry in MediaPipe**: After one-time model downloads into `models/`, image processing runs locally and gives identical outputs offline, but MediaPipe's native library still attempts Clearcut usage-logging connections to Google with no configuration flag to disable it; block network access at the OS level for strictly offline execution.
+- **Platform support**: v2.0.0-rc1 has been tested only on macOS (Apple Silicon, Python 3.11); Windows and Linux are untested for this release.
+
 ## [1.0.1] - 2026-11-21
 
 ### Fixed
