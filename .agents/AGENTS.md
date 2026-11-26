@@ -22,6 +22,10 @@ Version 1.0 is considered feature complete. Treat this repository as a maintaine
 - If a push is rejected or needs credentials, stop and report the exact error.
 - Before pushing a branch, block only if the branch itself adds or modifies a file over 1 MB, any image/csv/npy/npz/onnx/task/pt file, or any file containing an absolute path under a user's home folder; files already on origin/main do not block a push.
 
+## File locations
+- Keep generated outputs, contact sheets, run folders, and scratch files outside the repository, in the sibling folder `../workspace` (never on the Desktop or in `/tmp`).
+- Delete scratch files when a task ends. Use only the relative path `../workspace` (never absolute paths).
+
 ## v2.0 plan
 - `v1.0.x` stays maintained on `main`. `v2-dev` develops the v2.0 architecture.
 - v2 changes are driven by real-shoot evidence across two shoots (345 total photos, 80 photographer keeps): technical v1 scores did not predict the photographer's picks, and best-frame selection performed no better than chance.
