@@ -139,7 +139,7 @@ def verify_export_csv(csv_path: Path) -> None:
     blur_row = by_name["example_006.jpg"]
     print(
         f"[INFO] Blurred image example_006.jpg -> Decision={blur_row['Decision']} "
-        f"Reasons={blur_row['Reasons']!r}"
+        f"Reasons={ascii(blur_row['Reasons'])}"
     )
 
 
