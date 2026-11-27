@@ -23,6 +23,7 @@ A local image-culling tool for photographers that separates clear technical defe
 | **Shoot C** | Event photos with a few RAW files | `720` | `52` | `33` (`4.6%`) | `0` | `AUC 0.61`, `48%` |
 
 - The blur rule was adjusted after looking at Shoot C, so the reject results above are not an independent test and a fresh-shoot check is still pending.
+- The photographer reviewed every rejected photo on the three development shoots (41 photos) and would have discarded all of them; this was a self-assessment, not a blinded review.
 - Ranking numbers come from cross-validation with picks chosen at random from the photographer's keeps, so real use (where the first picks are not random) may differ.
 - Chance for "top 30%" is `30%`; `AUC 0.5` means no better than chance.
 
