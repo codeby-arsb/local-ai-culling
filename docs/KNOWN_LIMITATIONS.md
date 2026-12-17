@@ -17,7 +17,7 @@ This document lists the current known limitations, intentionally postponed featu
 - Fully tested only on macOS with Apple Silicon and Python 3.11.
 
 ## 4. Workflow Constraints
-- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
+- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume, and they are not supported on exFAT or FAT32 drives (common on external SSDs and memory cards); there the export step stops with an error. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
 - **Duplicate filenames:** Photos are identified by filename. When two photos in different subfolders share a name (for example two cameras both writing `DSC00001.JPG`), the later one in sorted path order is shown and exported as `<subfolder>__<name>`. Keep lists used by the evaluation scripts must use that name for those photos.
 - **RAW+JPEG pairs:** A RAW file and its JPEG twin (`IMG_1.CR2` and `IMG_1.JPG`) are treated as two separate photos.
 

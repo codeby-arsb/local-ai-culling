@@ -1,117 +1,219 @@
 # Local AI Culling
 
-A local image-culling tool for photographers that separates clear technical defects (`REJECT`) from candidate frames (`REVIEW`), groups bursts, and serves a browser dashboard for review without modifying or copying your original photos.
+[![CI](https://github.com/codeby-arsb/local-ai-culling/actions/workflows/ci.yml/badge.svg)](https://github.com/codeby-arsb/local-ai-culling/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## What it does
-- Groups near-duplicate burst frames by capture time and perceptual similarity.
-- Flags obvious technical defects (`REJECT`) using three conservative rules (blur across the whole frame, extreme exposure, and non-smiling closed eyes on a single face) while keeping everything else in `REVIEW`.
-- Hardlinks results into `REVIEW/` and `REJECT/` folders (zero extra file copies) and opens a local review dashboard with optional ranking by your picks.
+A photo-culling assistant for photographers that runs entirely on your own computer. Point it at a shoot folder and it groups bursts, pulls out the frames with clear technical defects (missed focus everywhere, black or white frames, closed eyes), and opens a local dashboard where you go through the rest. Your photos are never uploaded, copied, or modified.
 
-## What it does not do
-- **No best-frame choice**: Automated burst ranking and `KEEP` selection were removed because technical scores did not reliably beat random choice inside a burst.
-- **No taste verdict**: The engine never discards photos for composition, lighting style, or borderline sharpness.
-- **Not a replacement for reviewing**: Every `REVIEW` frame (typically 95–100% of a shoot) still needs your eye; the tool only helps clear obvious rejects and surface frames similar to your picks.
+![Dashboard in browser mode](docs/screenshots/browser_mode.jpg)
 
----
+## Why this exists
+
+After a shoot you come home with anywhere from 500 to 6,000 photos, and most of the evening goes into flicking through near-identical frames to find the ones worth editing. Cloud culling services can speed that up, but they need you to upload your clients' photos to someone else's servers.
+
+This project started as an attempt to do that work locally. It is built and tested on real shoots (portraits, group photos, events), and every claim below about how well it works comes from comparing its output with the photos the photographer actually kept.
+
+## What it does today
+
+- **Separates clear defects from everything else.** Each photo ends up in `REVIEW` (you decide) or `REJECT` (a clear technical problem, with a plain-language reason). The rules are deliberately cautious and usually reject 0–7% of a shoot. On the three shoots used to build the rules, none of the photographer's keeps were rejected; on a separate test shoot, 8 of 88 rejects were keeps (see [Results so far](#results-so-far)).
+- **Explains every reject.** You see `Much softer than neighbouring shots`, `Nearly black frame`, `Nearly white frame`, or `Eyes closed`, never just a score.
+- **Groups bursts.** Frames taken within a few seconds that look alike are grouped, so you can step through a burst and pick one.
+- **Reads faces and expressions.** OpenCV's YuNet detector finds faces, and MediaPipe's face landmarker measures blinks, smiles and gaze. A laughing face with squinted eyes is not treated as a blink, and group photos are never rejected for one person blinking.
+- **Gives you a local review dashboard.** It has a grid view, a single-photo inspector with face and eye overlays, keyboard shortcuts for fast decisions, and an experimental "Rank by my picks" button that reorders the remaining photos to look more like the ones you kept.
+- **Leaves your originals alone.** The `REVIEW/` and `REJECT/` folders are filled with hardlinks, which point at the same files without using extra disk space.
+- **Supports JPEG, PNG and RAW.** RAW files (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) are read through their embedded camera preview, so analysis stays fast.
+
+## What it does not do (yet)
+
+- **It does not choose your keepers.** Earlier versions tried to pick the best frame in each burst automatically. On real shoots that did no better than picking at random, so it was removed. Every `REVIEW` photo still needs your eye.
+- **It does not judge taste.** Composition, light, mood and borderline sharpness are your call; the engine never rejects for them.
+- **There is no one-click app yet.** For now it is two commands: one to analyse a folder and one to open the dashboard.
+
+## A tour of the dashboard
+
+The screenshots below come from a real 108-photo group-portrait shoot, shown with the subjects' permission.
+
+**Inspector with face and eye overlays.** Open any photo to see the detected face, eye state and expression.
+
+![Inspector mode with face overlay](docs/screenshots/inspector_mode.jpg)
+
+**Every reject comes with a reason.** Here both eyes are closed and the subject isn't smiling, so the photo goes to `REJECT` with the reason shown next to it.
+
+![A rejected photo with the reason "Eyes closed"](docs/screenshots/reject_eyes_closed.jpg)
+
+**All rejects at a glance.** Filter to `REJECT` and check them in seconds before deleting anything. This shoot had 4.
+
+![The REJECT filter showing four eyes-closed photos](docs/screenshots/reject_filter.jpg)
+
+**Rank by my picks (experimental).** After you mark at least 8 keepers, the remaining photos can be reordered to put the ones most like your picks first. The banner tells you what it has learned so far.
+
+![Photos reordered by similarity to the photographer's picks](docs/screenshots/rank_by_picks.jpg)
+
+## How it works
+
+```mermaid
+graph TD
+    A[Read photos and EXIF] --> B[Make previews<br/>JPEG resize or RAW embedded preview]
+    B --> C[Sharpness and brightness]
+    B --> D[Faces: YuNet + MediaPipe blinks and smiles]
+    C --> E[Group bursts]
+    D --> E
+    E --> F[Safe reject rules]
+    F --> G[REVIEW / REJECT hardlinks + CSV + metadata]
+    G --> H[Local dashboard at localhost:8000]
+```
+
+Your photos are only read. Previews and analysis results go into the output folder you choose.
+
+### The three reject rules
+
+All thresholds live in [`config.yml`](config.yml).
+
+1. **Soft everywhere** (`Much softer than neighbouring shots`). Sharpness is measured on the central half of the frame and on the sharpest parts of an 8×8 grid. Each is compared with the 41 photos taken around it. A photo is rejected only when *both* are below 20% of their neighbours, so a sharp subject against a blurred background stays in `REVIEW`.
+2. **Extreme exposure** (`Nearly black frame` / `Nearly white frame`). The average brightness is below 12 or above 245 on a 0–255 scale.
+3. **Closed eyes on a single face** (`Eyes closed`). There is exactly one face, both eyes are closed (blink scores averaging at least 0.6, neither below 0.5), and the person isn't smiling. Photos with two or more faces are never rejected for blinking.
 
 ## Results so far
 
-| Shoot | Description | Photos | Keeps | Rejected | Keeps in REJECT | Ranking after 16 picks (`AUC`, top-30% keeper recall) |
+| Shoot | Type | Photos | Keeps | Rejected | Keeps wrongly rejected | Ranking after 16 picks (AUC, keeps in top 30%) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Shoot A** | Candid portraits | `237` | `42` | `4` (`1.7%`) | `0` | `AUC 0.70`, `58%` of remaining keepers in the top 30% |
-| **Shoot B** | Group portraits | `108` | `38` | `4` (`3.7%`) | `0` | `AUC 0.58`, `35%` |
-| **Shoot C** | Event photos with a few RAW files | `720` | `52` | `33` (`4.6%`) | `0` | `AUC 0.61`, `48%` |
+| A | Candid portraits | 237 | 42 | 4 (1.7%) | 0 | AUC 0.70, 58% |
+| B | Group portraits | 108 | 38 | 4 (3.7%) | 0 | AUC 0.58, 35% |
+| C | Event, a few RAW files | 720 | 52 | 33 (4.6%) | 0 | AUC 0.61, 48% |
+| D (held-out test) | Travel, two cameras | 1,307 | 268 | 88 (6.7%) | 8 | AUC 0.55, 35% |
 
-- The blur rule was adjusted after looking at Shoot C, so the reject results above are not an independent test and a fresh-shoot check is still pending.
-- The photographer reviewed every rejected photo on the three development shoots (41 photos) and would have discarded all of them; this was a self-assessment, not a blinded review.
-- Ranking numbers come from cross-validation with picks chosen at random from the photographer's keeps, so real use (where the first picks are not random) may differ.
-- Chance for "top 30%" is `30%`; `AUC 0.5` means no better than chance.
+How to read this:
 
----
+- **AUC.** AUC 0.5 is a coin flip and 1.0 is perfect.
+- **Keeps in top 30%.** Chance is 30%.
+- **The blur rule was tuned on shoots A–C.** It was adjusted after looking at shoot C, so those reject numbers are not an independent test.
+- **Shoot D is the honest test.** It was kept aside and only run once the rules were frozen. There, 8 of the 88 rejected photos were ones the photographer kept, and ranking by picks was barely better than chance. Improving both is the current work.
+- **Rejects on A–C were checked by hand, by the photographer.** They reviewed all 41 rejected photos and would have discarded every one. That was a self-assessment, not a blinded review.
+- **The ranking test used random picks.** The picks were drawn at random from the photographer's keeps, and real use may differ.
 
 ## Quick start
 
-1. **Install dependencies** (Python 3.11 recommended):
-   ```bash
-   git clone https://github.com/codeby-arsb/local-ai-culling.git
-   cd local-ai-culling
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   pip install -e . --no-deps
-   ```
-   (`pip install -e . --no-deps` makes the `culler` package importable so `python -m culler.ranking` works.)
-   On first run, two models download automatically into `models/` (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`).
+You need Python 3.11 or newer.
 
-2. **First run** (creates `output/` with hardlinks, metadata, and CSVs):
-   ```bash
-   python main.py -i path/to/photos -o output
-   ```
+```bash
+git clone https://github.com/codeby-arsb/local-ai-culling.git
+cd local-ai-culling
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+pip install -e . --no-deps
+```
 
-3. **Open the dashboard**:
-   ```bash
-   python run_dashboard.py --output output --port 8000
-   ```
-   Then open `http://localhost:8000` (default `--port` is `8000`).
+Analyse a shoot:
 
-4. **Ranking CLI (optional)**:
-   ```bash
-   python -m culler.ranking --output output --picks picks.txt --out output/ranking.csv
-   ```
-   (`picks.txt` lists one picked filename per line.)
+```bash
+python main.py -i path/to/your/shoot -o output
+```
 
----
+The first run downloads two small face models into `models/`. After that, everything runs offline.
 
-## How the three reject rules work
+Open the dashboard and go to `http://localhost:8000`:
 
-Configured in [`config.yml`](config.yml):
+```bash
+python run_dashboard.py --output output --port 8000
+```
 
-1. **"Soft everywhere" blur (`rules.sharpness_ratio: 0.20`, `rules.sharpness_window: 41`)**:
-   Computes Laplacian variance on the central 50% crop (`crop_sharpness`) and the 90th percentile across an 8×8 tile grid (`tile_p90_sharpness`). Rejects (`Much softer than neighbouring shots`) only when **both** ratios against their 41-photo local capture-order medians fall below `0.20`. Deliberately conservative—typically rejects 0% to 5% of a shoot—so sharp off-center subjects with blurred backgrounds stay in `REVIEW`.
-2. **Extreme exposure (`rules.brightness_min: 12`, `rules.brightness_max: 245`)**:
-   Rejects frames whose mean preview brightness falls below `12` (`Nearly black frame`) or above `245` (`Nearly white frame`).
-3. **Single-face non-smiling closed eyes (`faces.detector_score: 0.7`, `faces.max_side: 3000`, `expression.closed_mean_threshold: 0.6`, `expression.closed_min_threshold: 0.5`)**:
-   Runs YuNet face detection and upscaled MediaPipe FaceLandmarker blendshapes. Rejects (`Eyes closed`) only when `face_count == 1`, `mean(blink_left, blink_right) >= 0.6`, `min(blink_left, blink_right) >= 0.5`, and `smile_mean < 0.4`. Multi-face photos (`face_count >= 2`) are never auto-rejected for blinking.
+### Dashboard keys
 
----
+| Key | Action |
+| :---: | :--- |
+| `A` | Agree with the suggestion |
+| `K` | Mark as keep |
+| `V` | Move to review |
+| `R` | Mark as reject |
+| `S` | Skip |
+| `Z` | Zoom |
+| `←` `→` | Previous / next photo without saving |
 
-## Rank by your picks (experimental)
+### What you get
 
-Optional and **off by default**; photos load in their default order. Once you save at least **8 `KEEP` decisions** in the dashboard (16 recommended for steadier weights), clicking **Rank by my picks (experimental)** calls `POST /api/rank` to fit a lightweight L2 logistic regression on 7 facial/expression summary features (`culler.ranking.personalize`) and reorders only the undecided `REVIEW` photos. `REJECT` and already-decided photos keep their places, and **Back to capture order** restores the initial order.
+```text
+output/
+├── REVIEW/              hardlinks to photos for you to go through
+├── REJECT/              hardlinks to photos with a clear defect
+├── KEEP/                empty, for your own picks
+├── final_export.csv     one row per photo: decision, reason, burst, face info
+├── session.json
+└── .internal/           previews and per-photo metadata used by the dashboard
+```
 
----
+Hardlinks need the output folder on the same drive as the photos. They don't work on exFAT-formatted drives, which many external SSDs use; see [Known limitations](docs/KNOWN_LIMITATIONS.md).
+
+### Rank by your picks from the command line
+
+```bash
+python -m culler.ranking --output output --picks picks.txt --out output/ranking.csv
+```
+
+`picks.txt` lists one filename per line. You need at least 8 picks (16 is better). Ranking only reorders photos; it never rejects anything.
+
+## Where this is heading
+
+The long-term goal is a culling assistant that learns your own taste. The workflow would be:
+
+1. **Drop a folder** onto a small desktop app.
+2. **The model sorts every photo** into likely keeps, likely rejects, and ones it isn't sure about.
+3. **You flip anything it got wrong.**
+4. **It learns from every correction, across all your shoots,** so over time you spend less time double-checking it.
+
+Early experiments ([`scripts/eval_taste.py`](scripts/eval_taste.py)) show where things stand:
+
+- **Learning from past shoots works.** Learning from a photographer's earlier shoots ranked their keeps better than learning from the current shoot alone (AUC 0.70 → 0.76 and 0.61 → 0.66 on two shoots).
+- **Picking between near-identical frames is the hard part.** Image-understanding models (CLIP, DINOv2, run locally) helped on an event shoot. On a portrait shoot they didn't, because most decisions there were between near-identical frames.
+
+Choosing between those twins is the current research focus. Later, an opt-in "show me every photo of this person" view is planned, also fully local.
+
+See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 
 ## Privacy and network
 
-- **One-time model download**: `models/face_detection_yunet_2023mar.onnx` and `models/face_landmarker.task` are downloaded once into `models/`. After those files exist locally, the pipeline runs and produces identical classification and feature results with network access blocked.
-- **MediaPipe logging attempts**: The MediaPipe library attempts to contact a Google logging service (Clearcut). We saw connection attempts fail when network access was blocked (`Failed to send to clearcut: INTERNAL: ...`), and saw about `4.9` KB out and `5.5` KB in during a 4-minute run with network allowed; we did not inspect what is sent, and there is no setting or environment variable to disable it.
-- **Strictly offline use**: To prevent any outbound traffic, block network access at the OS level—for example on macOS with `sandbox-exec`:
-  ```bash
-  sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/photos -o output
-  ```
-  On other platforms (or system-wide on macOS), block outbound network access for Python with an OS or local firewall.
+- **Two downloads, once.** The only downloads are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`) on first run. After that, analysis gives identical results with the network switched off.
+- **MediaPipe tries to send logs to Google.** The MediaPipe library tries to reach a Google logging service (Clearcut) on its own. With the network blocked those attempts fail harmlessly. With it allowed, we measured about 4.9 KB sent and 5.5 KB received in a 4-minute run. We have not inspected what is sent, and MediaPipe has no setting to turn it off.
+- **Blocking it completely.** To be certain nothing leaves your machine, block network access for the run. On macOS:
 
----
+  ```bash
+  sandbox-exec -p '(version 1)(allow default)(deny network*)' python main.py -i path/to/your/shoot -o output
+  ```
+
+  On Windows or Linux, use a firewall rule for Python.
+- **The dashboard stays on your computer.** It listens only on `127.0.0.1` and loads nothing from the internet.
 
 ## Platform support
 
-Python 3.11 or newer is required. Full manual testing was done only on **macOS with Apple Silicon**. GitHub Actions CI runs dependency installation, `ruff` linting, and the `35` unit tests on **Linux, Windows, and macOS with Python 3.11**, and also on **Linux with Python 3.12**, plus an experimental pipeline smoke run on the same three systems with Python 3.11. The automated smoke test uses synthetic images without faces, so face detection, the eyes-closed rule, and the ranking features are tested on Windows and Linux only through unit tests with mocked detectors. Windows and Linux are checked only by automated tests so far; reports are welcome.
+- **macOS on Apple Silicon** is the only platform tested by hand.
+- **Linux, Windows and macOS** are covered by GitHub Actions CI: installation, linting and the 47 unit tests with Python 3.11 (and Python 3.12 on Linux), plus a pipeline smoke run on synthetic images.
+- **Real-shoot testing on Windows and Linux** hasn't been done yet, and reports are welcome.
+- **Speed:** a 1,300-photo JPEG shoot takes about 11 minutes on an Apple Silicon Mac. Everything runs on the CPU for now.
 
----
+## Project layout
 
-## Limitations
+```text
+main.py                  analyse a folder
+run_dashboard.py         open the review dashboard
+config.yml               reject-rule thresholds
+src/culler/ai/           sharpness, faces and expressions, bursts, reject rules
+src/culler/engine/       pipeline, previews, ingestion, export, caching
+src/culler/dashboard/    local web dashboard (FastAPI + one HTML page)
+src/culler/ranking/      "rank by my picks" model
+scripts/                 evaluation and research scripts
+tests/                   unit tests
+docs/                    limitations, roadmap, architecture notes
+```
 
-See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for current design boundaries, dataset scaling notes, and validation scope.
+## Contributing
 
----
+Bug reports from real shoots are the most useful thing you can send. If the tool rejected a photo you wanted, or missed an obvious reject, please open an issue with:
 
-## Licence and third-party notices
+- **The numbers:** shoot size, how many photos you kept, how many it rejected, and how many of your keeps ended up in `REJECT`.
+- **What went wrong:** which rule fired, or which kind of reject it missed.
+- **Example data, not photos:** the matching rows from `final_export.csv` (sharpness, face count, blink and smile values). Please don't attach client photos or file paths from your computer.
 
-This project is released under the MIT Licence ([LICENSE](LICENSE)). Runtime dependency and pretrained model licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
----
-
-## Development
+For development:
 
 ```bash
 pip install -e ".[dev]"
@@ -119,10 +221,8 @@ pytest
 ruff check src/ scripts/ tests/
 ```
 
----
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
-## Contributing
+## Licence
 
-If the tool misses an obvious defect or rejects a frame you wanted to keep, please open an issue with:
-- Shoot size, keep count, reject count, and how many keeps landed in `REJECT`.
-- Which rule fired (`Much softer than neighbouring shots`, `Eyes closed`, brightness, or missed blink) alongside an anonymised example row (`classification.csv` metrics such as `crop_sharpness`, `tile_p90_sharpness`, `face_count`, `blink_left`, `blink_right`, `smile_mean`) rather than client photographs or personal paths.
+MIT, see [LICENSE](LICENSE). Licences for the libraries and pretrained models used are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
