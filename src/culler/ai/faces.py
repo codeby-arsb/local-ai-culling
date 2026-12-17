@@ -9,6 +9,7 @@ import numpy as np
 from culler.ai.face_eye import analyze_blendshapes, get_face_landmarker
 from culler.ai.face_eye import eyes_closed as eyes_closed
 from culler.engine.config import AppConfig
+from culler.engine.io.preview import open_raw_embedded_image
 from culler.engine.models import ImageRecord
 
 logger = logging.getLogger(__name__)
@@ -84,14 +85,37 @@ def get_face_detector(score_threshold: Optional[float] = None):
     return _face_detector
 
 
+def _load_raw_embedded_bgr(record: ImageRecord) -> Optional[np.ndarray]:
+    """
+    Embedded RAW preview at native size, oriented the same way as the cached preview
+    (both use open_raw_embedded_image). Returns None if it is missing, unreadable, or
+    not larger than the cached preview (then the preview is used as before).
+    """
+    try:
+        image = open_raw_embedded_image(Path(record.original_path))
+    except Exception as e:
+        logger.debug(f"Could not read embedded preview of {record.filename}: {e}")
+        return None
+    if image is None:
+        return None
+    cached_max_side = max(record.preview_width or 0, record.preview_height or 0)
+    if max(image.size) <= cached_max_side:
+        return None
+    return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+
+
 def _load_full_resolution_bgr(record: ImageRecord) -> Optional[np.ndarray]:
     """
     Loads the image for face detection:
-      - RAW originals use cached preview BGR (or preview_path).
+      - RAW originals use the camera's embedded preview at its native size (often
+        full resolution), falling back to the small cached preview.
       - Standard images read original_path with EXIF orientation applied.
     """
     ext = (record.file_extension or Path(record.original_path).suffix).lower()
     if ext in RAW_EXTENSIONS:
+        embedded = _load_raw_embedded_bgr(record)
+        if embedded is not None:
+            return embedded
         if record.image_bgr is not None:
             return record.image_bgr
         if record.preview_path:

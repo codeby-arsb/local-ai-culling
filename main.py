@@ -20,7 +20,10 @@ from culler.engine.cache import CacheManager  # noqa: E402
 from culler.engine.config import AppConfig  # noqa: E402
 from culler.engine.io.export import run_final_export  # noqa: E402
 from culler.engine.io.ingestion import ingest_folder  # noqa: E402
-from culler.engine.io.preview import preview_generation_module  # noqa: E402
+from culler.engine.io.preview import (  # noqa: E402
+    preview_generation_module,
+    write_preview_index,
+)
 from culler.engine.pipeline import Pipeline  # noqa: E402
 
 
@@ -120,7 +123,10 @@ def main():
     stage_timings["Classification"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    CacheManager(cache_dir, max_size_mb=500.0).enforce_limits()
+    write_preview_index(processed_records, cache_dir.parent)
+    CacheManager(cache_dir, max_size_mb=500.0).enforce_limits(
+        protected=[r.preview_path for r in processed_records]
+    )
     stage_timings["CacheManagement"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()

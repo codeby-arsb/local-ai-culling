@@ -1,5 +1,11 @@
+import hashlib
+import io
+import json
 import logging
+import os
 from pathlib import Path
+from typing import Dict, Iterable, Optional
+
 from PIL import Image, ImageOps
 import rawpy
 
@@ -10,6 +16,65 @@ logger = logging.getLogger(__name__)
 # Max dimensions for preview images to save RAM in subsequent processing
 PREVIEW_MAX_SIZE = (1920, 1080)
 
+RAW_EXTENSIONS = {".arw", ".cr2", ".cr3", ".nef", ".dng"}
+
+# Bump when the way previews are rendered changes, so old cached files are not reused.
+PREVIEW_FORMAT_VERSION = 1
+
+# Maps each photo's filename to its preview file inside .internal/previews.
+PREVIEW_INDEX_NAME = "preview_index.json"
+
+
+def preview_cache_key(original_path: Path) -> str:
+    """
+    Stable cache key for an original file: same path, size and modification time
+    give the same key in every run (unlike Python's per-process salted hash()).
+    """
+    try:
+        st = original_path.stat()
+        size, mtime_ns = st.st_size, st.st_mtime_ns
+    except OSError:
+        size, mtime_ns = -1, -1
+    raw_key = f"{original_path.resolve()}|{size}|{mtime_ns}|v{PREVIEW_FORMAT_VERSION}"
+    return hashlib.sha1(raw_key.encode("utf-8")).hexdigest()[:16]
+
+
+def preview_filename_for(record: ImageRecord) -> str:
+    return f"{record.filename}.{preview_cache_key(Path(record.original_path))}.jpg"
+
+
+def open_raw_embedded_image(original_path: Path) -> Optional[Image.Image]:
+    """
+    Returns the RAW file's embedded preview at its native size (RGB, EXIF orientation
+    applied), or None when the file has no usable embedded preview.
+    """
+    with rawpy.imread(str(original_path)) as raw:
+        try:
+            thumb = raw.extract_thumb()
+        except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
+            return None
+        if thumb.format == rawpy.ThumbFormat.JPEG:
+            image = Image.open(io.BytesIO(thumb.data))
+            image = ImageOps.exif_transpose(image)
+        elif thumb.format == rawpy.ThumbFormat.BITMAP:
+            image = Image.fromarray(thumb.data)
+        else:
+            return None
+        return image.convert("RGB")
+
+
+def _decode_raw_half_size(original_path: Path) -> Image.Image:
+    with rawpy.imread(str(original_path)) as raw:
+        rgb = raw.postprocess(half_size=True, use_camera_wb=True)
+    return Image.fromarray(rgb)
+
+
+def _save_preview_atomically(image: Image.Image, preview_path: Path) -> None:
+    """Writes to a temp file first so an interrupted run never leaves a half-written preview to reuse."""
+    tmp_path = preview_path.with_name(preview_path.name + ".tmp")
+    image.save(tmp_path, "JPEG", quality=85)
+    os.replace(tmp_path, preview_path)
+
 
 def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
     """
@@ -17,10 +82,7 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
     and saves it to the cache directory. Updates record.preview_path.
     """
     original_path = Path(record.original_path)
-
-    # Create a unique preview name
-    preview_filename = f"{original_path.stem}_{hash(str(original_path))}.jpg"
-    preview_path = cache_dir / preview_filename
+    preview_path = cache_dir / preview_filename_for(record)
 
     if preview_path.exists():
         record.preview_path = str(preview_path)
@@ -29,32 +91,16 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
     ext = record.file_extension.lower()
 
     try:
-        if ext in {".arw", ".cr2", ".cr3", ".nef", ".dng"}:
-            # Attempt to extract embedded JPEG using rawpy
+        if ext in RAW_EXTENSIONS:
             try:
-                with rawpy.imread(str(original_path)) as raw:
-                    try:
-                        thumb = raw.extract_thumb()
-                        if thumb.format == rawpy.ThumbFormat.JPEG:
-                            import io
-                            image = Image.open(io.BytesIO(thumb.data))
-                            image = ImageOps.exif_transpose(image)
-                            image.thumbnail(PREVIEW_MAX_SIZE)
-                            image.save(preview_path, "JPEG", quality=85)
-                        elif thumb.format == rawpy.ThumbFormat.BITMAP:
-                            # Not a JPEG preview, fallback to pillow
-                            image = Image.fromarray(thumb.data)
-                            image.thumbnail(PREVIEW_MAX_SIZE)
-                            image.save(preview_path, "JPEG", quality=85)
-                    except rawpy.LibRawNoThumbnailError:
-                        logger.warning(
-                            f"No thumbnail found in {record.filename}, performing basic decoding (slow)."
-                        )
-                        # Perform half_size extraction to save time/memory
-                        rgb = raw.postprocess(half_size=True, use_camera_wb=True)
-                        image = Image.fromarray(rgb)
-                        image.thumbnail(PREVIEW_MAX_SIZE)
-                        image.save(preview_path, "JPEG", quality=85)
+                image = open_raw_embedded_image(original_path)
+                if image is None:
+                    logger.warning(
+                        f"No usable embedded preview in {record.filename}, performing basic decoding (slow)."
+                    )
+                    image = _decode_raw_half_size(original_path)
+                image.thumbnail(PREVIEW_MAX_SIZE)
+                _save_preview_atomically(image, preview_path)
             except Exception as e:
                 logger.error(f"Failed to process RAW {record.filename}: {e}")
 
@@ -63,10 +109,10 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
             with Image.open(original_path) as img:
                 img = ImageOps.exif_transpose(img)
                 # Convert to RGB to avoid alpha channel issues in JPEG
-                if img.mode in ("RGBA", "P"):
+                if img.mode != "RGB":
                     img = img.convert("RGB")
                 img.thumbnail(PREVIEW_MAX_SIZE)
-                img.save(preview_path, "JPEG", quality=85)
+                _save_preview_atomically(img, preview_path)
 
         if preview_path.exists():
             record.preview_path = str(preview_path)
@@ -77,6 +123,19 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
         logger.error(f"Exception during preview generation for {record.filename}: {e}")
 
     return record
+
+
+def write_preview_index(records: Iterable[ImageRecord], internal_dir: Path) -> Path:
+    """Writes {filename: preview file name} so the dashboard serves exactly this run's previews."""
+    index: Dict[str, str] = {
+        r.filename: Path(r.preview_path).name
+        for r in records
+        if r.filename and r.preview_path
+    }
+    internal_dir.mkdir(parents=True, exist_ok=True)
+    index_path = internal_dir / PREVIEW_INDEX_NAME
+    index_path.write_text(json.dumps(index, indent=1), encoding="utf-8")
+    return index_path
 
 
 def preview_generation_module(cache_dir: Path):

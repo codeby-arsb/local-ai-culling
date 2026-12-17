@@ -65,6 +65,47 @@ def _skipped_bucket(filename: str) -> str:
     return ext if ext else "(no extension)"
 
 
+def make_filenames_unique(records: List[ImageRecord], input_folder: Path) -> int:
+    """
+    Every later step (REVIEW/REJECT hardlinks, metadata, dashboard, feedback) identifies
+    a photo by its filename. Two cameras or two card folders often produce the same
+    names (DSC00001.JPG), and macOS treats names case-insensitively, so later
+    duplicates are renamed '<subfolder>__<name>'. The first one (in sorted path order)
+    keeps its name. Returns how many records were renamed.
+    """
+    original_names = {r.filename.casefold() for r in records}
+    taken = set()
+    renamed = 0
+    for record in records:
+        key = record.filename.casefold()
+        if key not in taken:
+            taken.add(key)
+            continue
+
+        try:
+            rel_parent = Path(record.original_path).parent.relative_to(input_folder)
+            prefix = "__".join(rel_parent.parts) or "root"
+        except ValueError:
+            prefix = Path(record.original_path).parent.name or "root"
+
+        candidate = f"{prefix}__{record.filename}"
+        n = 2
+        while candidate.casefold() in taken or candidate.casefold() in original_names:
+            candidate = f"{prefix}__{Path(record.filename).stem}__{n}{Path(record.filename).suffix}"
+            n += 1
+
+        taken.add(candidate.casefold())
+        record.filename = candidate
+        renamed += 1
+
+    if renamed:
+        logger.warning(
+            f"{renamed} photos share a filename with another photo in a different folder; "
+            "they are shown and exported as '<subfolder>__<name>' so nothing is overwritten."
+        )
+    return renamed
+
+
 def ingest_folder(input_folder: Path) -> List[ImageRecord]:
     """Scans the input folder, reads basic EXIF, and initializes ImageRecords."""
     records = []
@@ -76,8 +117,9 @@ def ingest_folder(input_folder: Path) -> List[ImageRecord]:
 
     logger.info(f"Scanning {input_folder} for supported images...")
 
-    for root, _, files in os.walk(input_folder):
-        for file in files:
+    for root, dirs, files in os.walk(input_folder):
+        dirs.sort()  # deterministic order, so renamed duplicates get the same names every run
+        for file in sorted(files):
             if file.startswith("."):
                 skipped_counts[_skipped_bucket(file)] += 1
                 continue
@@ -99,6 +141,8 @@ def ingest_folder(input_folder: Path) -> List[ImageRecord]:
                 records.append(record)
             else:
                 skipped_counts[_skipped_bucket(file)] += 1
+
+    make_filenames_unique(records, input_folder)
 
     skipped_total = sum(skipped_counts.values())
     logger.info(f"Ingested {len(records)} images.")

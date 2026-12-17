@@ -1,34 +1,34 @@
-# Known Limitations - Version 1.0
+# Known Limitations - Version 2.0.0-rc1
 
-This document outlines the current known limitations, intentionally postponed features, and technical constraints of Version 1.0. This serves as a reference for users and a roadmap for future v1.x and v2.0 enhancements.
+This document lists the current known limitations, intentionally postponed features, and technical constraints. Sections 1 to 6 describe the pipeline as a whole; section 7 covers the v2 reject rules and ranking.
 
 ## 1. Supported Image Formats
-- **Currently Supported:** .jpg, .jpeg, .png, and standard .CR2/.NEF raw formats.
-- **Limitation:** Advanced modern RAW formats (like .CR3, .ARW compressed, or .HEIC) may lack full support or metadata extraction depending on the underlying OS libraries and rawpy version capabilities.
-- **Future Roadmap:** Expansion to native .HEIC and expanded RAW support in v1.1.
+- **Read:** `.jpg`, `.jpeg`, `.png`, and RAW files (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) through rawpy/LibRaw.
+- **RAW previews:** RAW files are analysed through the camera's embedded JPEG preview. Face detection uses that preview at its native size; sharpness and brightness use a copy reduced to fit 1920x1080. RAW files without a usable embedded preview are decoded at half size, which is slow.
+- **Not supported:** `.heic` and video files are skipped.
 
-## 2. Dataset Size & Memory Usage
-- **Recommended Size:** Best performance is achieved with sets of 500 to 2,000 images per run. 
-- **Limitation:** Because the pipeline performs duplicate detection globally across the entire dataset (via perceptual hashing), memory usage grows non-linearly. Datasets exceeding 5,000 images may experience significant memory pressure and slower duplicate processing.
-- **Future Roadmap:** Implementing batched or chunked perceptual hash comparisons for infinite-scale datasets (v1.x).
+## 2. Dataset Size, Speed, and Disk Use
+- **Speed:** Photos are processed one at a time on one CPU core. On Apple Silicon a 1,307-photo JPEG shoot took about 0.5 s per photo (about 11 minutes); a 5,000-photo shoot takes roughly 40 minutes.
+- **Burst grouping:** Each photo is compared only with the first frame of the current burst, so memory use grows linearly with shoot size.
+- **Preview cache:** Previews are stored in `<output>/.internal/previews/` and reused on later runs of the same files. The 500 MB cache limit only removes previews from earlier runs; previews of the current run are always kept because the dashboard needs them (RAW photos have no other browser-viewable image). A large shoot can therefore use more than 500 MB here.
 
 ## 3. Hardware Requirements
-- **Current State:** Platform-neutral processing with native Apple Silicon (arm64 / ARM NEON / MPS) and Windows/Linux (x86_64 / CUDA) compatibility.
-- **Performance:** On Apple Silicon M-series processors, the full AI quality pipeline processes images at ~60–85ms per image. On older dual-core processors, processing times may average ~300ms–800ms.
-- **Future Roadmap:** Formal batch-level GPU/MPS acceleration profiles for multi-image concurrency (v2.0).
+- Everything runs on the CPU. There is no GPU or Neural Engine acceleration yet.
+- Fully tested only on macOS with Apple Silicon and Python 3.11.
 
 ## 4. Workflow Constraints
-- **Session Persistence:** Currently, closing the dashboard and terminating the local server clears the immediate UI state. Although metadata and CSVs are permanently saved on disk, the UI does not dynamically "reload" a past state if the backend is reset.
-- **Destructive Culling:** The engine outputs hardlinks to KEEP/REVIEW/REJECT folders. It does not natively edit Lightroom catalogs (.lrcat) or generate XMP sidecar rating files.
+- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
+- **Duplicate filenames:** Photos are identified by filename. When two photos in different subfolders share a name (for example two cameras both writing `DSC00001.JPG`), the later one in sorted path order is shown and exported as `<subfolder>__<name>`. Keep lists used by the evaluation scripts must use that name for those photos.
+- **RAW+JPEG pairs:** A RAW file and its JPEG twin (`IMG_1.CR2` and `IMG_1.JPG`) are treated as two separate photos.
 
-## 5. AI Detection Boundaries
-- **Horizon Tilt (Experimental):** The composition module currently performs an experimental horizon-tilt check using line detection. When no horizon is found, it defaults to a neutral score (1.0). This score is experimental and does not affect the KEEP/REVIEW/REJECT classification decision matrix.
-- **Duplicate Detection (Burst):** High-speed sports photography or heavy continuous shooting where subjects move significantly between frames might falsely split a single burst into multiple unique groups. The temporal threshold is currently hard-coded.
-- **Editability Engine:** Only evaluates luminance clipping (blown highlights / crushed shadows). It does not yet evaluate extreme white balance shifts or color channel clipping.
+## 5. Detection Boundaries
+- **Burst grouping:** Frames are grouped when they are within 10 seconds of the burst's first frame and have similar perceptual hashes. Fast-moving subjects can split one burst into several groups; the thresholds are hard-coded.
+- **Two-camera shoots:** The blur rule compares each photo with its neighbours in capture order, regardless of which camera took them. Camera clocks that are out of sync, or cameras with very different sharpness, make that comparison less reliable.
+- **Editability and composition scores** are computed for information only and do not affect `REVIEW`/`REJECT`.
 
 ## 6. Intentionally Postponed Features
-- Lightroom Classic Plugin integration.
-- Custom threshold tuning UI sliders.
+- Lightroom Classic integration and XMP ratings.
+- Custom threshold tuning in the dashboard.
 - Video file culling.
 
 ## 7. v2.0 Engine Limitations & Design Boundaries

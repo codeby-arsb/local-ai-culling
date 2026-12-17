@@ -1,3 +1,4 @@
+import glob
 import json
 import logging
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 
+from culler.engine.io.preview import PREVIEW_INDEX_NAME
 from culler.ranking.__main__ import load_pipeline_features
 from culler.ranking.personalize import rank_photos
 
@@ -315,6 +317,50 @@ def get_inspector_metadata(filename: str):
 
 
 
+def _load_preview_index(output_dir: Path) -> Dict[str, str]:
+    index_path = output_dir / ".internal" / PREVIEW_INDEX_NAME
+    if not index_path.exists():
+        return {}
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        logger.error(f"Failed to read preview index: {e}")
+        return {}
+
+
+def _find_preview_file(output_dir: Path, filename: str):
+    """
+    Exact lookup through .internal/preview_index.json (written by each run).
+    Output folders from older versions have no index; for those, fall back to the
+    old '<stem>_<hash>.jpg' naming, matching only that exact pattern.
+    """
+    preview_dir = output_dir / ".internal" / "previews"
+    if not preview_dir.exists():
+        return None
+
+    preview_name = _load_preview_index(output_dir).get(filename)
+    if preview_name:
+        candidate = preview_dir / Path(preview_name).name
+        if candidate.exists():
+            return candidate
+        return None
+
+    stem = Path(filename).stem
+    legacy = sorted(
+        (
+            p
+            for p in preview_dir.glob(f"{glob.escape(stem)}_*.jpg")
+            if p.stem[len(stem) + 1:].lstrip("-").isdigit()
+        ),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if legacy:
+        return legacy[0]
+    return None
+
+
 @app.get("/api/images/{filename}")
 def serve_image(filename: str, mode: str = Query("original")):
     """
@@ -326,14 +372,9 @@ def serve_image(filename: str, mode: str = Query("original")):
     is_raw = Path(filename).suffix.lower() in raw_extensions
 
     if mode == "preview" or is_raw:
-        stem = Path(filename).stem
-        preview_dir = Path(_OUTPUT_DIR) / ".internal" / "previews"
-        if preview_dir.exists():
-            matches = list(preview_dir.glob(f"{stem}_*.jpg"))
-            if matches:
-                return FileResponse(matches[0])
-            if (preview_dir / filename).exists():
-                return FileResponse(preview_dir / filename)
+        preview_file = _find_preview_file(Path(_OUTPUT_DIR), filename)
+        if preview_file is not None:
+            return FileResponse(preview_file)
 
     # 2. For original-mode non-RAW requests, serve hardlinked original exports first
     if mode != "preview" and not is_raw:
