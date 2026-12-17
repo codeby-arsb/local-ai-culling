@@ -1,3 +1,5 @@
+> Historical document (v1.0). It describes the v1.0 pipeline, which v2 replaced (YOLO subject detection, a scoring model, and best-frame selection were removed). See README.md for the current behaviour.
+
 # Phase 6B: Eye-State Detection & AI Inspector Mode
 
 This implementation plan details the engineering steps to complete **Phase 6B**, including the foundational architecture for the new **AI Inspector Mode**.

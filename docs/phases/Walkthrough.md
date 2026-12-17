@@ -1,3 +1,5 @@
+> Historical document (v1.0). It describes the v1.0 pipeline, which v2 replaced (YOLO subject detection, a scoring model, and best-frame selection were removed). See README.md for the current behaviour.
+
 # Phase 6A: Validation & Walkthrough
 
 The **Confidence Engine** and **Dashboard UX** improvements have been successfully implemented and validated on the existing dataset.

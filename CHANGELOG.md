@@ -15,11 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dashboard Original-Image Serving, Visible Reject Reasons, & Optional Ranking by Picks (`src/culler/dashboard/`)**: Fixed original JPEG serving (`?mode=original` vs preview fallback for RAW), displayed `REJECT` rule reasons on grid tiles and in the Inspector sidebar, and added read-only `POST /api/rank` plus the opt-in `"Rank by my picks (experimental)"` toolbar button (`"Back to capture order"` restores initial order).
 - **Optional Ranking Module (`culler.ranking`) & Scripts**: Added `src/culler/ranking/` (`python -m culler.ranking`), `scripts/eval_v2_rules.py`, `scripts/eval_ranking.py`, and `scripts/lockbox_exam.py` (with `--keeps-ignore-case`, `--dev`, multi-page `rejects_sheet_*.jpg`, and REVIEW-only ranking evaluation).
 - **Third-Party Notices & Privacy Documentation**: Added `THIRD_PARTY_NOTICES.md`, expanded `.gitignore` for local outputs, and added the `Privacy and network` section in `README.md` and `docs/KNOWN_LIMITATIONS.md`.
+- **Cross-Platform CI Workflow & Smoke Script (`.github/workflows/ci.yml`, `scripts/ci_smoke.py`)**: Added GitHub Actions CI covering installation, `ruff`, `35` unit tests, and an experimental synthetic-image pipeline smoke check across Linux, macOS, and Windows.
 
 ### Changed
 - **v2 Safe-Reject Classification (`REJECT` / `REVIEW` only)**: Replaced heuristic quality scoring with three clear-defect rejection rules; the engine no longer assigns `KEEP` decisions automatically and preserves bursts solely as `REVIEW` candidates for human selection.
 - **Configuration (`config.yml` & `AppConfig`)**: Set `rules.sharpness_ratio: 0.20`, `rules.sharpness_window: 41`, `faces:` settings (`detector_score: 0.7`, `max_side: 3000`), and tolerated legacy v1 keys without error.
 - **Version**: Bumped release candidate version to `2.0.0-rc1` (`2.0.0rc1` in `pyproject.toml`).
+- **Python Requirement & Platform Notes (`pyproject.toml`, `README.md`)**: Updated `requires-python` to `>=3.11` and clarified exact CI matrix and synthetic smoke coverage across Linux, Windows, and macOS.
+- **Author Metadata & Documentation Cleanup (`LICENSE`, `pyproject.toml`, `README.md`)**: Updated author/copyright metadata, removed the unused `docs/screenshots/export_structure.png` screenshot, and noted the self-assessed reject review across the three development shoots.
 
 ### Removed
 - **Best-Frame Selection & Legacy Scoring Pipeline**: Removed `rank_burst_groups`, `is_best_frame`, `classification_score`, `confidence_score`, and active calls to legacy `blur`, `noise`, `exposure`, and `composition` scorers from the main pipeline.

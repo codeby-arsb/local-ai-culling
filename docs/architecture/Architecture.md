@@ -1,3 +1,5 @@
+> Historical document (v1.0). It describes the v1.0 pipeline, which v2 replaced (YOLO subject detection, a scoring model, and best-frame selection were removed). See README.md for the current behaviour.
+
 # Version 2 Architecture Proposal
 
 This document outlines the architectural blueprint for Version 2. The primary goal is to integrate semantic understanding, editability metrics, and confidence scaling without introducing technical debt or compromising the local, offline, lightweight nature of the application.

@@ -23,6 +23,7 @@ A local image-culling tool for photographers that separates clear technical defe
 | **Shoot C** | Event photos with a few RAW files | `720` | `52` | `33` (`4.6%`) | `0` | `AUC 0.61`, `48%` |
 
 - The blur rule was adjusted after looking at Shoot C, so the reject results above are not an independent test and a fresh-shoot check is still pending.
+- The photographer reviewed every rejected photo on the three development shoots (41 photos) and would have discarded all of them; this was a self-assessment, not a blinded review.
 - Ranking numbers come from cross-validation with picks chosen at random from the photographer's keeps, so real use (where the first picks are not random) may differ.
 - Chance for "top 30%" is `30%`; `AUC 0.5` means no better than chance.
 
@@ -37,7 +38,9 @@ A local image-culling tool for photographers that separates clear technical defe
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
+   pip install -e . --no-deps
    ```
+   (`pip install -e . --no-deps` makes the `culler` package importable so `python -m culler.ranking` works.)
    On first run, two models download automatically into `models/` (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`).
 
 2. **First run** (creates `output/` with hardlinks, metadata, and CSVs):
@@ -92,7 +95,7 @@ Optional and **off by default**; photos load in their default order. Once you sa
 
 ## Platform support
 
-Tested only on **macOS with Apple Silicon and Python 3.11**. Windows and Linux are untested for `2.0.0-rc1`.
+Python 3.11 or newer is required. Full manual testing was done only on **macOS with Apple Silicon**. GitHub Actions CI runs dependency installation, `ruff` linting, and the `35` unit tests on **Linux, Windows, and macOS with Python 3.11**, and also on **Linux with Python 3.12**, plus an experimental pipeline smoke run on the same three systems with Python 3.11. The automated smoke test uses synthetic images without faces, so face detection, the eyes-closed rule, and the ranking features are tested on Windows and Linux only through unit tests with mocked detectors. Windows and Linux are checked only by automated tests so far; reports are welcome.
 
 ---
 
@@ -105,6 +108,16 @@ See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for current design bo
 ## Licence and third-party notices
 
 This project is released under the MIT Licence ([LICENSE](LICENSE)). Runtime dependency and pretrained model licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+ruff check src/ scripts/ tests/
+```
 
 ---
 

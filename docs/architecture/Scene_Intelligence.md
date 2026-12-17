@@ -16,7 +16,7 @@ This approach integrates directly into your existing professional tools (Lightro
 3.  **Sync & Interview:** When you finish, you run a script `python sync_feedback.py`. 
     - The script reads the updated `.xmp` files and compares them against the original `classification.csv` baseline.
     - If it detects a disagreement (e.g., AI said KEEP, but XMP says REJECT), it triggers a quick terminal prompt:
-      `"A7R4 (2475) was KEEP, but you marked REJECT. Reason?: "`
+      `"example_001.jpg was KEEP, but you marked REJECT. Reason?: "`
     - You type "Excessive Noise", and the script logs it to a local `disagreements.csv` file.
 
 **Pros:** You get to cull using the industry-standard software you already know and love. It handles RAW files natively.
@@ -48,9 +48,9 @@ Regardless of which option you choose, the resulting deliverable will be a prist
 
 | Filename | AI_Classification | Photographer_Decision | Reason | Mathematical_Score |
 | :--- | :--- | :--- | :--- | :--- |
-| A7R4 (2475).jpg | KEEP | REJECT | Excessive Noise | 64.2 |
-| A7R4 (2486).jpg | KEEP | REJECT | Closed Eyes | 81.2 |
-| SNX02364.JPG | KEEP | REJECT | Foreground Distraction | 75.3 |
+| example_001.jpg | KEEP | REJECT | Excessive Noise | 64.2 |
+| example_002.jpg | KEEP | REJECT | Closed Eyes | 81.2 |
+| example_003.jpg | KEEP | REJECT | Foreground Distraction | 75.3 |
 
 This dataset will become the ultimate ground-truth for identifying exactly where the AI's mathematical logic diverges from human aesthetics.
 
