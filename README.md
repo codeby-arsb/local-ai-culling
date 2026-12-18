@@ -176,17 +176,18 @@ The long-term goal is a culling assistant that learns your own taste. The workfl
 3. **You flip anything it got wrong.**
 4. **It learns from every correction, across all your shoots,** so over time you spend less time double-checking it.
 
-Step 4 has started: the [taste library](#your-taste-library) remembers your decisions across shoots. Where things stand, tested on five of the photographer's shoots (each one ranked using the other four):
+Step 4 has started: the [taste library](#your-taste-library) remembers your decisions across shoots. Where things stand, tested on six of the photographer's shoots (each one ranked using the other five):
 
 | | Rank quality (AUC, 0.5 = chance) | Keeps in the top 30% (chance 30%) |
 | :--- | :---: | :---: |
-| No picks, earlier shoots only | 0.60 | 40% |
-| 8 picks in this shoot | 0.58 | 40% |
+| No picks, earlier shoots only | 0.56 | 37% |
+| 8 picks in this shoot | 0.58 | 39% |
 | 16 picks in this shoot | 0.60 | 42% |
-| Earlier shoots + 8 or 16 picks | 0.58–0.59 | 37–39% |
+| Earlier shoots + 8 or 16 picks | 0.54–0.55 | 34–37% |
 
-- **Earlier shoots replace the first picks.** With no picks at all, your earlier shoots rank a new shoot about as well as 8–16 picks do, so ranking is available as soon as a shoot opens.
-- **They don't add to picks yet.** Mixing earlier shoots into 8+ picks was no better on average (better on two shoots, worse on three), so from 8 picks on, ranking uses the current shoot's picks only.
+- **Earlier shoots give a head start, not a replacement.** With no picks, they ranked five of the six shoots better than chance, a little below what 8 picks do. That makes ranking available as soon as a shoot opens.
+- **A different kind of shoot can fool them.** On a stage event (Genesis) they ranked *worse* than chance (AUC 0.40). In the other shoots the keeps had fewer closed eyes; there, the keeps were people reading or looking down at the stage, which the face model scores as blinks. Taste depends on the kind of shoot, and the library doesn't know shoot types yet.
+- **They don't add to picks yet.** Mixing earlier shoots into 8+ picks was worse on average, so from 8 picks on, ranking uses the current shoot's picks only.
 - **All of this is still weak.** The ranking only sees seven face numbers (smile, blinks, gaze and so on), which says little about composition, moment or light.
 - **Picking between near-identical frames is the hard part.** Image-understanding models (CLIP, DINOv2, run locally) helped on an event shoot. On a portrait shoot they didn't, because most decisions there were between near-identical frames.
 
