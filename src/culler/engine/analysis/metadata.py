@@ -37,6 +37,7 @@ def export_metadata(records: List[ImageRecord], output_dir: str):
             "gaze_offset_mean": record.gaze_offset_mean,
             "brow_raise_mean": record.brow_raise_mean,
             "eye_state": record.eye_state,
+            "aesthetic_score": record.aesthetic_score,
             "faces": [],
             "pose": {},
             "scene": {},

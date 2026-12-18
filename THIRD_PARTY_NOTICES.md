@@ -58,9 +58,11 @@ Computed via `importlib.metadata` starting from `requirements.txt` and `pyprojec
 
 ## Pretrained Model Files
 
-Both models are downloaded on first use into `models/` and are not committed to this repository.
+The models are downloaded on first use into `models/` and are not committed to this repository.
 
 | Model File | Source / Model Card | License | Notes |
 | :--- | :--- | :--- | :--- |
 | `face_detection_yunet_2023mar.onnx` | [opencv/opencv_zoo `face_detection_yunet`](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) ([LICENSE](https://raw.githubusercontent.com/opencv/opencv_zoo/main/models/face_detection_yunet/LICENSE)) | **MIT License** | `LICENSE` in `models/face_detection_yunet/LICENSE` states: `MIT License Copyright (c) 2020 Shiqi Yu`. |
 | `face_landmarker.task` | [MediaPipe Face Landmarker Docs](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) & [Hugging Face Model Card (`litert-community/MediaPipe-FaceLandmarker`)](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/raw/main/README.md) | **Apache-2.0** | Model card frontmatter states `license: apache-2.0`; Google Developers page footer states code samples are licensed under the `Apache 2.0 License`. |
+| `aesthetic_clip_vitl14.safetensors` (optional) | Image encoder of OpenAI CLIP ViT-L/14, from [timm/vit_large_patch14_clip_224.openai](https://huggingface.co/timm/vit_large_patch14_clip_224.openai) ([openai/CLIP](https://github.com/openai/CLIP)) | **MIT License** (CLIP); repository metadata states `apache-2.0` | Converted to half precision on download. |
+| same file, scoring head (optional) | [christophschuhmann/improved-aesthetic-predictor](https://github.com/christophschuhmann/improved-aesthetic-predictor) `sac+logos+ava1-l14-linearMSE.pth` | **Apache-2.0** | Converted to half precision on download. |

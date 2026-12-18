@@ -10,6 +10,7 @@ src_path = str(Path(__file__).parent / "src")
 if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
+from culler.ai.aesthetic import score_records  # noqa: E402
 from culler.ai.classification import classify_records  # noqa: E402
 from culler.ai.duplicates import group_duplicates  # noqa: E402
 from culler.engine.analysis.metadata import export_metadata  # noqa: E402
@@ -119,6 +120,10 @@ def main():
     # exceed PipelineBatchTotal (wall-clock time) when photos are analysed in parallel.
     for mod_name, mod_dt in module_timings.items():
         stage_timings[mod_name] = mod_dt
+
+    t0 = time.perf_counter()
+    score_records(processed_records, cache_dir.parent)
+    stage_timings["AestheticScore"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
     processed_records = group_duplicates(processed_records)

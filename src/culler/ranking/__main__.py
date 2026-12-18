@@ -6,13 +6,24 @@ from typing import List, Optional
 
 import pandas as pd
 
-from culler.ranking.personalize import FEATURE_NAMES, rank_photos
+from culler.ranking.personalize import (
+    AESTHETIC_FEATURE,
+    FEATURE_NAMES,
+    rank_photos,
+    relative_to_shoot,
+)
+
+
+def _read_metadata(output_dir: Path, filename: str) -> dict:
+    path = output_dir / ".internal" / "metadata" / f"{filename}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def load_pipeline_features(output_dir: Path) -> pd.DataFrame:
     """
     Loads per-photo ranking features and classifications from a v2 pipeline output dir.
     Prefers classification.csv (from --profile), falling back to final_export.csv + metadata JSON.
+    The optional aesthetic score always comes from the metadata JSON.
     """
     cls_csv = output_dir / "classification.csv"
     if cls_csv.exists():
@@ -22,6 +33,9 @@ def load_pipeline_features(output_dir: Path) -> pd.DataFrame:
             if "duplicate_group_id" not in df.columns:
                 df["duplicate_group_id"] = ""
             df["duplicate_group_id"] = df["duplicate_group_id"].fillna("")
+            df[AESTHETIC_FEATURE] = relative_to_shoot(
+                [_read_metadata(output_dir, str(fn)).get("aesthetic_score") for fn in df["filename"]]
+            ).to_numpy()
             return df
 
     export_csv = output_dir / "final_export.csv"
@@ -31,12 +45,12 @@ def load_pipeline_features(output_dir: Path) -> pd.DataFrame:
         )
 
     exp_df = pd.read_csv(export_csv, dtype={"Duplicate Group": str})
-    meta_dir = output_dir / ".internal" / "metadata"
     rows = []
+    aesthetic = []
     for _, r in exp_df.iterrows():
         fn = str(r["Filename"])
-        meta_path = meta_dir / f"{fn}.json"
-        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        meta = _read_metadata(output_dir, fn)
+        aesthetic.append(meta.get("aesthetic_score"))
         row = {
             "filename": fn,
             "classification": str(r["Decision"]),
@@ -50,7 +64,9 @@ def load_pipeline_features(output_dir: Path) -> pd.DataFrame:
             else:
                 row[col] = meta.get(col)
         rows.append(row)
-    return pd.DataFrame(rows)
+    df = pd.DataFrame(rows)
+    df[AESTHETIC_FEATURE] = relative_to_shoot(aesthetic).to_numpy()
+    return df
 
 
 def load_picks_file(picks_path: Path) -> List[str]:

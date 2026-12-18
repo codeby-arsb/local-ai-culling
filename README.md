@@ -152,6 +152,22 @@ python -m culler.ranking --output output --picks picks.txt --out output/ranking.
 
 `picks.txt` lists one filename per line. You need at least 8 picks (16 is better). Ranking only reorders photos; it never rejects anything.
 
+### Optional: the aesthetic score
+
+A free model (LAION's aesthetic predictor on OpenAI's CLIP) can rate how good each photo looks in general. "Rank by my picks" then uses that next to the face numbers. It never rejects anything, and it runs on your computer.
+
+```bash
+pip install -r requirements-aesthetic.txt
+```
+
+That's all: with a GPU (Apple Silicon or NVIDIA) it switches on by itself. The packages take about 1 GB. The first run downloads the model (1.7 GB) and keeps 0.6 GB of it. On an M-series Mac it takes about 0.03 seconds per photo. To add it to a shoot you analysed earlier:
+
+```bash
+python -m culler.ai.aesthetic --output output
+```
+
+Set `aesthetic: enabled: false` in `config.yml` to switch it off, or `true` to run it without a GPU (slow).
+
 ### Your taste library
 
 Every KEEP or REJECT you press in the dashboard is also saved to one local file, `~/.local-ai-culling/taste.db`, so "Rank by my picks" can learn from your earlier shoots, not just the one in front of you. Once it holds at least 20 of your keeps, the button works before you've picked anything in a new shoot.
@@ -176,19 +192,20 @@ The long-term goal is a culling assistant that learns your own taste. The workfl
 3. **You flip anything it got wrong.**
 4. **It learns from every correction, across all your shoots,** so over time you spend less time double-checking it.
 
-Step 4 has started: the [taste library](#your-taste-library) remembers your decisions across shoots. Where things stand, tested on six of the photographer's shoots (each one ranked using the other five):
+Step 4 has started: the [taste library](#your-taste-library) remembers your decisions across shoots. Where things stand, tested on six of the photographer's shoots (each one ranked using the other five). Each cell is rank quality (AUC, 0.5 = chance) and the share of keeps in the top 30% (chance 30%):
 
-| | Rank quality (AUC, 0.5 = chance) | Keeps in the top 30% (chance 30%) |
+| | Face numbers only | With the [aesthetic score](#optional-the-aesthetic-score) |
 | :--- | :---: | :---: |
-| No picks, earlier shoots only | 0.56 | 37% |
-| 8 picks in this shoot | 0.58 | 39% |
-| 16 picks in this shoot | 0.60 | 42% |
-| Earlier shoots + 8 or 16 picks | 0.54–0.55 | 34–37% |
+| No picks, earlier shoots only | 0.56 / 37% | 0.60 / 41% |
+| 8 picks in this shoot | 0.58 / 39% | 0.61 / 42% |
+| 16 picks in this shoot | 0.60 / 42% | 0.63 / 46% |
+| Earlier shoots + 8 or 16 picks | 0.54–0.55 / 34–37% | 0.58–0.59 / 40–41% |
 
-- **Earlier shoots give a head start, not a replacement.** With no picks, they ranked five of the six shoots better than chance, a little below what 8 picks do. That makes ranking available as soon as a shoot opens.
-- **A different kind of shoot can fool them.** On a stage event (Genesis) they ranked *worse* than chance (AUC 0.40). In the other shoots the keeps had fewer closed eyes; there, the keeps were people reading or looking down at the stage, which the face model scores as blinks. Taste depends on the kind of shoot, and the library doesn't know shoot types yet.
+- **The aesthetic score helps some shoots a lot and others not at all.** Most of the gain comes from one stage event (16 picks: 0.59 → 0.76). Two other shoots gained a little and three lost 0.01. Leaving the stage event out, the averages barely move.
+- **Earlier shoots give a head start, not a replacement.** With no picks they come close to what 8 picks do, so ranking is available as soon as a shoot opens.
+- **A different kind of shoot can fool them.** On the stage event (Genesis) the face numbers alone ranked *worse* than chance (AUC 0.40; 0.58 with the aesthetic score). In the other shoots the keeps had fewer closed eyes; there, the keeps were people reading or looking down at the stage, which the face model scores as blinks. Taste depends on the kind of shoot, and the library doesn't know shoot types yet.
 - **They don't add to picks yet.** Mixing earlier shoots into 8+ picks was worse on average, so from 8 picks on, ranking uses the current shoot's picks only.
-- **All of this is still weak.** The ranking only sees seven face numbers (smile, blinks, gaze and so on), which says little about composition, moment or light.
+- **All of this is still weak.** The ranking sees seven face numbers (smile, blinks, gaze and so on) and at most one number for overall looks, which says little about the moment.
 - **Picking between near-identical frames is the hard part.** Image-understanding models (CLIP, DINOv2, run locally) helped on an event shoot. On a portrait shoot they didn't, because most decisions there were between near-identical frames.
 
 Choosing between those twins is the current research focus. Later, an opt-in "show me every photo of this person" view is planned, also fully local.
@@ -197,9 +214,9 @@ See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 
 ## Privacy and network
 
-- **The taste library stays on your computer.** `~/.local-ai-culling/taste.db` holds photo filenames, the shoot's folder name, seven face numbers per photo (smile, blink and so on) and your decisions. It holds no photos, previews or file paths. Set `taste: enabled: false` in `config.yml` to stop recording, or delete the file to start over.
+- **The taste library stays on your computer.** `~/.local-ai-culling/taste.db` holds photo filenames, the shoot's folder name, seven face numbers per photo (smile, blink and so on), the optional aesthetic score and your decisions. It holds no photos, previews or file paths. Set `taste: enabled: false` in `config.yml` to stop recording, or delete the file to start over.
 
-- **Two downloads, once.** The only downloads are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`) on first run. After that, analysis gives identical results with the network switched off.
+- **Two downloads, once.** The only downloads are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`) on first run, plus the aesthetic model from Hugging Face and GitHub if you install that option. After that, analysis gives identical results with the network switched off.
 - **MediaPipe tries to send logs to Google.** The MediaPipe library tries to reach a Google logging service (Clearcut) on its own. With the network blocked those attempts fail harmlessly. With it allowed, we measured about 4.9 KB sent and 5.5 KB received in a 4-minute run. We have not inspected what is sent, and MediaPipe has no setting to turn it off.
 - **Blocking it completely.** To be certain nothing leaves your machine, block network access for the run. On macOS:
 

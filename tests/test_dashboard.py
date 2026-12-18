@@ -1,4 +1,4 @@
-﻿import json
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,7 +135,7 @@ class TestDashboard(unittest.TestCase):
                 self.assertIn("Rank by my picks (experimental)", home.text)
                 self.assertIn("Back to capture order", home.text)
                 self.assertIn(
-                    "Experimental. Sorted by similarity to your picks. After 16 picks on three test shoots, 35% to 58%",
+                    "Experimental. Sorted by similarity to your picks. After 16 picks on six test shoots, 28% to 60%",
                     home.text,
                 )
                 self.assertIn(

@@ -22,6 +22,13 @@ export:
   mode: hardlink
   prefix_rank: false
 
+# Aesthetic score: how good a photo looks in general, from a model that runs on this
+# computer. Only helps "Rank by my picks"; never rejects. Needs the extra packages in
+# requirements-aesthetic.txt. auto = use it when they are installed and there is a GPU,
+# true = also on the CPU (slow), false = never.
+aesthetic:
+  enabled: auto
+
 # Taste library: remembers your dashboard decisions from every shoot (photo names,
 # face numbers and decisions only, no photos) in ~/.local-ai-culling/taste.db, so
 # "Rank by my picks" can learn from earlier shoots. Set to false to switch it off.

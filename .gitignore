@@ -67,4 +67,5 @@ rejects_sheet*.jpg
 models/*.pt
 models/*.task
 models/*.onnx
+*.safetensors
 !models/.gitkeep

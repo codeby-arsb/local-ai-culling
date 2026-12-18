@@ -66,6 +66,9 @@ class ImageRecord(BaseModel):
     face_visibility_score: Optional[float] = None
     face_quality_score: Optional[float] = None
 
+    # --- 2.7 Optional aesthetic score (culler.ai.aesthetic), roughly 1 to 10 ---
+    aesthetic_score: Optional[float] = None
+
     # --- 3. Duplicate / Burst Grouping ---
     duplicate_group_id: Optional[str] = None
     burst_size: Optional[int] = None

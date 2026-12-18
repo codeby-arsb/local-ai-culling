@@ -1,0 +1,3 @@
+# Optional: the aesthetic score used by "Rank by my picks" (about 1 GB installed).
+torch>=2.4
+safetensors>=0.4.3

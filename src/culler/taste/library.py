@@ -3,7 +3,7 @@ The taste library: one local file that remembers the photographer's decisions fr
 every shoot, so ranking can learn from earlier shoots instead of starting from zero.
 
 It stores, per photo: the shoot it belongs to, the filename, the burst label, the
-numbers ranking uses (culler.ranking.FEATURE_NAMES) and the photographer's latest
+numbers ranking uses (personalize.LIBRARY_FEATURES) and the photographer's latest
 decision. It never stores photos, previews or file paths.
 
 Location: $CULLER_TASTE_DIR, else ~/.local-ai-culling (file taste.db).
@@ -21,7 +21,7 @@ from typing import Dict, Iterable, Iterator, List, Optional
 
 import pandas as pd
 
-from culler.ranking.personalize import FEATURE_NAMES
+from culler.ranking.personalize import LIBRARY_FEATURES
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ def _now() -> str:
 
 def _feature_json(row: pd.Series) -> str:
     out: Dict[str, Optional[float]] = {}
-    for name in FEATURE_NAMES:
+    for name in LIBRARY_FEATURES:
         v = row.get(name)
         if name == "has_face":
             out[name] = 1.0 if v in (True, 1, 1.0, "true", "True", "1") else 0.0
@@ -206,14 +206,14 @@ class TasteLibrary:
 
     def training_rows(self, exclude_shoot: Optional[str] = None) -> pd.DataFrame:
         """
-        Labelled photos from earlier shoots: columns FEATURE_NAMES + is_keep + shoot_id.
+        Labelled photos from earlier shoots: columns LIBRARY_FEATURES + is_keep + shoot_id.
 
         A finished shoot (imported from a keeps folder, or every photo decided in the
         dashboard) contributes every photo: keeps as 1, everything else as 0. An
         unfinished shoot contributes only its explicit KEEP (1) and REJECT (0)
         decisions, because its undecided photos may still contain keepers.
         """
-        columns = [*FEATURE_NAMES, "is_keep", "shoot_id"]
+        columns = [*LIBRARY_FEATURES, "is_keep", "shoot_id"]
         if not self.path.exists():
             return pd.DataFrame(columns=columns)
         with self._connect() as conn:

@@ -18,6 +18,12 @@ FEATURE_NAMES: List[str] = [
     "has_face",
 ]
 
+# Optional extra input: the aesthetic score (culler.ai.aesthetic) relative to the rest
+# of its own shoot, so a dark stage event and a sunny portrait shoot are comparable.
+# Used only when the shoot being ranked has it.
+AESTHETIC_FEATURE = "aesthetic_rel"
+LIBRARY_FEATURES: List[str] = [*FEATURE_NAMES, AESTHETIC_FEATURE]
+
 FEATURE_PLAIN_LABELS: Dict[str, Tuple[str, str]] = {
     "smile_mean": ("more smiling", "less smiling"),
     "blink_max": ("more blinking", "less blinking"),
@@ -26,8 +32,17 @@ FEATURE_PLAIN_LABELS: Dict[str, Tuple[str, str]] = {
     "gaze_offset_mean": ("more looking away", "more looking at camera"),
     "brow_raise_mean": ("more raised eyebrows", "fewer raised eyebrows"),
     "has_face": ("face present", "no face"),
+    AESTHETIC_FEATURE: ("better-looking photo overall", "plainer-looking photo overall"),
 }
 
+
+def relative_to_shoot(scores: Any) -> pd.Series:
+    """Z-scores over one whole shoot; missing stays missing, no spread gives 0."""
+    s = pd.to_numeric(pd.Series(scores), errors="coerce").astype(float)
+    spread = s.std()
+    if pd.isna(spread) or spread == 0:
+        return s * 0.0
+    return (s - s.mean()) / spread
 
 
 def make_logistic_regression(c: float, **kwargs) -> LogisticRegression:
@@ -39,6 +54,7 @@ def make_logistic_regression(c: float, **kwargs) -> LogisticRegression:
     if "alpha" in inspect.signature(LogisticRegression).parameters:
         return LogisticRegression(alpha=1.0 / float(c), **kwargs)
     return LogisticRegression(C=float(c), **kwargs)
+
 
 def _to_feature_matrix(X: Any, feature_names: Sequence[str] = FEATURE_NAMES) -> np.ndarray:
     if isinstance(X, pd.DataFrame):
@@ -190,6 +206,8 @@ def rank_photos(
     as many non-keeps, it is added to the training data and min_picks no longer
     applies; with no picks at all, the ranking comes from earlier shoots alone.
 
+    features_df may also hold AESTHETIC_FEATURE; it is used when any photo has a value.
+
     Returns (ranked_df, top_weights_plain) where ranked_df has columns:
       filename, score, rank (1 = highest scoring non-pick; NA for picks), in_pick_burst
     """
@@ -229,7 +247,10 @@ def rank_photos(
     }
     in_pick_burst = (~is_pick) & burst_series.isin(pick_burst_ids).to_numpy()
 
-    X_all = _to_feature_matrix(df, FEATURE_NAMES)
+    feature_names = list(FEATURE_NAMES)
+    if AESTHETIC_FEATURE in df.columns and df[AESTHETIC_FEATURE].notna().any():
+        feature_names.append(AESTHETIC_FEATURE)
+    X_all = _to_feature_matrix(df, feature_names)
     if clean_picks:
         train_mask = is_pick | ((~is_pick) & (~in_pick_burst))
     else:
@@ -238,7 +259,10 @@ def rank_photos(
     X_train = X_all[train_mask]
     y_train = is_pick[train_mask].astype(int)
     if use_background:
-        X_train = np.vstack([X_train, _to_feature_matrix(background, FEATURE_NAMES)])
+        # Shoots added to the library without an aesthetic score count as average (median).
+        if AESTHETIC_FEATURE not in background.columns:
+            background = background.assign(**{AESTHETIC_FEATURE: np.nan})
+        X_train = np.vstack([X_train, _to_feature_matrix(background, feature_names)])
         y_train = np.concatenate([y_train, background["is_keep"].astype(int).to_numpy()])
 
     n_negatives = int(np.sum(y_train == 0))
@@ -247,7 +271,7 @@ def rank_photos(
             f"At least 20 non-burst-mate negative photos are required for training (got {n_negatives})."
         )
 
-    model = fit_model(X_train, y_train, feature_names=FEATURE_NAMES, c=0.1, random_state=0)
+    model = fit_model(X_train, y_train, feature_names=feature_names, c=0.1, random_state=0)
     scores = model.score(X_all)
 
     # Rank REVIEW non-picks descending by score; REJECT photos keep scores but get empty rank

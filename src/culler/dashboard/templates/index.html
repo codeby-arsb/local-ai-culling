@@ -138,7 +138,7 @@
         <div id="rank-banner">
             <div>
                 <div id="rank-banner-meta" style="font-weight: bold; margin-bottom: 4px;"></div>
-                <div id="rank-banner-note">Experimental. Sorted by similarity to your picks. After 16 picks on three test shoots, 35% to 58% of the remaining keepers landed in the top 30% of the order (chance would be 30%); with 8 picks results were somewhat weaker. It never rejects photos and does not choose the best frame in a burst.</div>
+                <div id="rank-banner-note">Experimental. Sorted by similarity to your picks. After 16 picks on six test shoots, 28% to 60% of the remaining keepers landed in the top 30% of the order (chance would be 30%); with 8 picks results were somewhat weaker. It never rejects photos and does not choose the best frame in a burst.</div>
             </div>
             <button class="banner-close" type="button" aria-label="Dismiss banner" onclick="dismissRankBanner()">&times;</button>
         </div>
@@ -383,7 +383,7 @@
         }
 
         const PICKS_RANK_NOTE = document.getElementById('rank-banner-note').innerText;
-        const LIBRARY_RANK_NOTE = "Experimental. Until you have 8 picks in this shoot, it uses what you kept in earlier shoots. Tested on six shoots with no picks, it put on average 37% of the keepers in the top 30% of the order (chance would be 30%), a little below 8 picks, and on a stage event it did worse than chance, so check it against a few picks of your own. From 8 picks on it uses this shoot's picks only. It never rejects photos and does not choose the best frame in a burst.";
+        const LIBRARY_RANK_NOTE = "Experimental. Until you have 8 picks in this shoot, it uses what you kept in earlier shoots. Tested on six shoots with no picks, it put on average 41% of the keepers in the top 30% of the order (chance would be 30%). Without the optional aesthetic score that was 37%, and a stage event came out worse than chance, so check it against a few picks of your own. From 8 picks on it uses this shoot's picks only. It never rejects photos and does not choose the best frame in a burst.";
 
         async function rankByPicks() {
             try {
