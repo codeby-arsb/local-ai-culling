@@ -3,7 +3,7 @@
 [![CI](https://github.com/codeby-arsb/local-ai-culling/actions/workflows/ci.yml/badge.svg)](https://github.com/codeby-arsb/local-ai-culling/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A photo-culling assistant for photographers that runs entirely on your own computer. Point it at a shoot folder and it groups bursts, pulls out the frames with clear technical defects (missed focus everywhere, black or white frames, closed eyes), and opens a local dashboard where you go through the rest. Your photos are never uploaded, copied, or modified.
+A photo-culling assistant for photographers that runs entirely on your own computer. Point it at a shoot folder and it groups bursts, pulls out the frames with clear technical defects (missed focus everywhere, black or white frames, closed eyes), and opens a local dashboard where you go through the rest. Your photos are never uploaded or modified.
 
 ![Dashboard in browser mode](docs/screenshots/browser_mode.jpg)
 
@@ -18,6 +18,7 @@ This project started as an attempt to do that work locally. It is built and test
 - **Separates clear defects from everything else.** Each photo ends up in `REVIEW` (you decide) or `REJECT` (a clear technical problem, with a plain-language reason). The rules are deliberately cautious and usually reject 0–7% of a shoot. On the three shoots used to build the rules, none of the photographer's keeps were rejected; on a separate test shoot, 8 of 88 rejects were keeps (see [Results so far](#results-so-far)).
 - **Explains every reject.** You see `Much softer than neighbouring shots`, `Nearly black frame`, `Nearly white frame`, or `Eyes closed`, never just a score.
 - **Groups bursts.** Frames taken within a few seconds that look alike are grouped, so you can step through a burst and pick one.
+- **Lets you cull one moment at a time (new).** See a whole burst at once with faces lined up, press the number of the frame you want, and move on. See [Cull by moment](#cull-by-moment).
 - **Reads faces and expressions.** OpenCV's YuNet detector finds faces, and MediaPipe's face landmarker measures blinks, smiles and gaze. A laughing face with squinted eyes is not treated as a blink, and group photos are never rejected for one person blinking.
 - **Gives you a local review dashboard.** It has a grid view, a single-photo inspector with face and eye overlays, keyboard shortcuts for fast decisions, and an experimental "Rank by my picks" button that reorders the remaining photos to look more like the ones you kept.
 - **Leaves your originals alone.** The `REVIEW/` and `REJECT/` folders are filled with hardlinks, which point at the same files without using extra disk space.
@@ -28,6 +29,26 @@ This project started as an attempt to do that work locally. It is built and test
 - **It does not choose your keepers.** Earlier versions tried to pick the best frame in each burst automatically. On real shoots that did no better than picking at random, so it was removed. Every `REVIEW` photo still needs your eye.
 - **It does not judge taste.** Composition, light, mood and borderline sharpness are your call; the engine never rejects for them.
 - **There is no drag-and-drop app yet.** For now you run one command in a terminal.
+
+## Cull by moment
+
+Open `http://localhost:8000/cull` after analysing a shoot. Each screen is one moment: all frames of a burst side by side, with a close-up of every face underneath. You press the number of the frame you want and the others are set aside.
+
+| Key | Action |
+| :---: | :--- |
+| `1`–`9` | Keep that frame, set the others aside, go on |
+| `X` / `A` | Keep none / keep all |
+| `Shift`+`1`–`9`, then `Enter` | Keep several |
+| `Z` | Zoom every frame to the same spot; the mouse moves them together |
+| `U` | Undo |
+| `←` `→` | Look around without deciding |
+| `F` | Finish |
+
+When you finish, you can copy your keepers to a folder or pass them on as star ratings (XMP). RAW files get a small `.xmp` file next to them. An `.xmp` file from another app is never overwritten, and original photos are never changed.
+
+**Why it shows no AI suggestions.** We checked whether the analysis could point at the right frame within a burst. In 258 bursts where the photographer kept exactly one frame, the frame with the more open eyes was the keeper 51% of the time against its neighbours, the sharper face 50%, and the bigger smile 59%. Chance is 50%. A hint that wrong would slow you down, so the page just makes the frames easy to compare.
+
+**Is it faster?** We don't know yet. On six shoots it turns 3,875 photos into 2,578 moments, but nobody has timed it against their usual way. The start page has a "Compare with your usual way" option that measures this, and results are welcome as an issue.
 
 ## A tour of the dashboard
 
@@ -63,7 +84,7 @@ graph TD
     G --> H[Local dashboard at localhost:8000]
 ```
 
-Your photos are only read. Previews and analysis results go into the output folder you choose.
+Your photos are only read; copies and star ratings are made only when you ask for them. Previews and analysis results go into the output folder you choose.
 
 ### The three reject rules
 
@@ -136,7 +157,7 @@ python run_dashboard.py --output output --port 8000
 output/
 ├── REVIEW/              hardlinks to photos for you to go through
 ├── REJECT/              hardlinks to photos with a clear defect
-├── KEEP/                empty, for your own picks
+├── KEEP/                your keepers, when you use "Copy keepers to a folder"
 ├── final_export.csv     one row per photo: decision, reason, burst, face info
 ├── session.json
 └── .internal/           previews and per-photo metadata used by the dashboard

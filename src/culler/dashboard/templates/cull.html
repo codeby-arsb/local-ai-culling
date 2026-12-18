@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cull by moment</title>
+<style>
+  /* Neutral greys only around the photos, so the page never tints how they look. */
+  :root {
+    --bg: #1b1b1b; --panel: #262626; --line: #3a3a3a; --text: #ededed; --muted: #a6a6a6;
+    --keep: #7ddc8f; --warn: #ffb86b;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { background: #333; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #ededed; color: #161616; border-color: #ededed; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #fff; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  kbd { font: 600 12px/1 ui-monospace, Menlo, monospace; border: 1px solid #555; border-bottom-width: 2px; border-radius: 4px; padding: 2px 6px; background: #1b1b1b; color: var(--text); display: inline-block; min-width: 22px; text-align: center; }
+  a { color: var(--text); }
+
+  #cull { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 16px; padding: 8px 14px; }
+  #where { font-variant-numeric: tabular-nums; }
+  #where b { font-weight: 600; }
+  #bar .space { flex: 1; }
+  .muted { color: var(--muted); }
+  #track { height: 3px; background: #2e2e2e; }
+  #fill { height: 100%; width: 0; background: #bdbdbd; }
+  #problem { position: fixed; z-index: 5; top: 54px; left: 50%; transform: translateX(-50%); border-radius: 6px; background: #4a2d12; color: #ffe2c2; padding: 8px 14px; display: flex; gap: 12px; align-items: center; }
+
+  #stage { flex: 1; min-height: 0; display: grid; gap: 8px; padding: 8px; }
+  .frame { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 0; padding: 0; background: none; border-radius: 4px; }
+  .frame:hover:not(:disabled) { background: none; }
+  .photo { position: relative; flex: none; width: var(--photo-w); height: var(--photo-h); max-width: 100%; overflow: hidden; border-radius: 4px; border: 3px solid transparent; }
+  .photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; }
+  .photo img.full { opacity: 0; }
+  .photo img.full.ready { opacity: 1; }
+  .num { position: absolute; left: 8px; top: 8px; z-index: 2; font: 700 17px/1 system-ui, sans-serif; background: rgba(0,0,0,.72); color: #fff; border-radius: 5px; padding: 6px 10px; }
+  .frame.kept .photo { border-color: var(--keep); }
+  .frame.kept .num { background: var(--keep); color: #10240f; }
+  .frame.kept .num::after { content: " keep"; font-weight: 600; font-size: 13px; }
+  .frame.out .photo img, .frame.out .faces { opacity: .38; }
+  .faces { display: flex; gap: 5px; justify-content: center; flex: none; }
+  .face { background-color: #111; background-repeat: no-repeat; border-radius: 4px; flex: none; }
+  .zoomed .frame { cursor: move; }
+  .zoomed .faces { display: none; }
+  .zoomed .photo { width: 100%; height: 100%; }
+
+  #foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #2c2c2c; flex-wrap: wrap; }
+  #foot button { display: inline-flex; gap: 8px; align-items: center; }
+  #status { flex: 1; min-width: 140px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .sheet { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 6vh 20px 40px; }
+  .sheet > div { width: 100%; max-width: 620px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; overflow-wrap: anywhere; }
+  h2 { font-size: 16px; margin: 30px 0 8px; }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 9px 16px; align-items: center; margin: 12px 0; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; margin: 20px 0 4px; }
+  .figures b { display: block; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .result { margin: 8px 0 0; min-height: 1.4em; }
+  .result.bad { color: var(--warn); }
+  label.option { display: flex; gap: 10px; padding: 6px 0; align-items: baseline; }
+</style>
+</head>
+<body>
+<div id="problem" role="alert" hidden></div>
+
+<main id="start" class="sheet"><div>
+  <h1 id="start-title">Loading the shoot…</h1>
+  <p id="start-sub" class="muted"></p>
+  <div id="start-ready" hidden>
+    <div class="row"><button id="go" class="primary">Start culling</button></div>
+    <div id="keys-home"></div>
+    <details id="test">
+      <summary>Compare with your usual way</summary>
+      <p>Cull the first half in the app you normally use and time it. Then cull the second half here, where the time is measured for you.</p>
+      <p id="first-half" class="muted"></p>
+      <label class="option"><input type="radio" name="part" value="all" checked> <span>Cull the whole shoot here</span></label>
+      <label class="option"><input type="radio" name="part" value="2"> <span id="second-half">Cull only the second half here</span></label>
+    </details>
+  </div>
+</div></main>
+
+<template id="keys">
+  <h2>How it works</h2>
+  <p>You see one moment at a time: every frame of a burst together. Pick the one you want and the rest are set aside.</p>
+  <div class="keys">
+    <span><kbd>1</kbd> to <kbd>9</kbd></span><span>Keep that frame, set the others aside, go on. Clicking a photo does the same.</span>
+    <kbd>X</kbd><span>Keep none</span>
+    <kbd>A</kbd><span>Keep all</span>
+    <span><kbd>Shift</kbd> + <kbd>1</kbd></span><span>Mark more than one, then <kbd>Enter</kbd></span>
+    <kbd>Z</kbd><span>Zoom every frame to the same spot; move the mouse to look around</span>
+    <kbd>U</kbd><span>Undo the last decision</span>
+    <span><kbd>←</kbd> <kbd>→</kbd></span><span>Look back or ahead without deciding</span>
+    <kbd>F</kbd><span>Finish: ratings, copies and your time</span>
+  </div>
+  <p class="muted">Nothing is ever deleted or moved, and every decision is saved as you make it. You can stop any time and carry on later.</p>
+</template>
+
+<div id="cull" hidden>
+  <header id="bar">
+    <span id="where"></span>
+    <span id="names" class="muted"></span>
+    <span class="space"></span>
+    <button id="help">Keys</button>
+    <button id="finish">Finish</button>
+  </header>
+  <div id="track"><div id="fill"></div></div>
+  <div id="stage"></div>
+  <footer id="foot">
+    <span id="status" role="status"></span>
+    <button data-do="prev" aria-label="Previous moment">←</button>
+    <button data-do="next" aria-label="Next moment">→</button>
+    <button data-do="undo"><kbd>U</kbd> Undo</button>
+    <button data-do="zoom"><kbd>Z</kbd> Zoom</button>
+    <button data-do="all"><kbd>A</kbd> Keep all</button>
+    <button data-do="none"><kbd>X</kbd> Keep none</button>
+    <button data-do="marked" id="marked" class="primary" hidden></button>
+  </footer>
+</div>
+
+<main id="done" class="sheet" hidden><div>
+  <h1 id="done-title"></h1>
+  <p id="done-sub" class="muted"></p>
+  <div class="figures" id="figures"></div>
+  <div class="row"><button id="back">Back to culling</button> <button id="to-undecided" hidden></button></div>
+
+  <h2>Use your keepers in another app</h2>
+  <div class="row">
+    <label for="stars">Give keepers</label>
+    <select id="stars"><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select>
+  </div>
+  <div class="row"><button id="copy">Copy keepers to a folder</button></div>
+  <p class="muted">Makes starred copies in the shoot's output folder. DNG and PNG files are copied too, but can't be given stars yet.</p>
+  <p id="copy-result" class="result" role="status"></p>
+  <div id="raw-block">
+    <div class="row"><button id="rate">Star the RAW files where they are</button></div>
+    <p class="muted">Adds a small .xmp file next to each RAW keeper, the standard way to pass stars to Lightroom, Capture One and similar apps. Photos that already have one are skipped, so your edits are safe.</p>
+    <p id="rate-result" class="result" role="status"></p>
+  </div>
+</div></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const img = (name, mode) => `/api/images/${encodeURIComponent(name)}?mode=${mode}`;
+const full = (name) => `/api/cull/full/${encodeURIComponent(name)}`;
+const count = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+let moments = [], all = [], at = 0, marks = new Set(), history = [];
+let shoot = '', activeSeconds = 0, zoom = false, pointer = { x: .5, y: .5 };
+
+// ---- Time spent deciding. Pauses count for at most 30 seconds. ----
+let spent = 0, lastSeen = null;
+const tick = () => { const now = performance.now(); if (lastSeen !== null) spent += Math.min(now - lastSeen, 30000); lastSeen = now; };
+for (const type of ['keydown', 'pointermove', 'pointerdown']) window.addEventListener(type, () => { if (onScreen('cull')) tick(); }, true);
+const takeTime = () => { tick(); const ms = spent; spent = 0; return ms; };
+
+// ---- Saving: in order, in the background, retried until it works. ----
+const queue = []; let sending = false;
+function save(decisions, ms) { queue.push({ decisions, active_ms: Math.min(ms, 3600000) }); send(); }
+async function send() {
+  if (sending) return;
+  sending = true;
+  while (queue.length) {
+    try {
+      const r = await fetch('/api/cull/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(queue[0]) });
+      if (!r.ok) throw new Error();
+      queue.shift(); problem('');
+    } catch {
+      problem(`${count(queue.length, 'decision')} not saved yet. Is the tool still running in the terminal? Trying again…`);
+      await new Promise(done => setTimeout(done, 2000));
+    }
+  }
+  sending = false;
+}
+function problem(text) { $('problem').hidden = !text; $('problem').textContent = text; }
+window.addEventListener('beforeunload', (e) => { if (queue.length) e.preventDefault(); });
+
+// ---- Screens ----
+const visible = (name) => { for (const id of ['start', 'cull', 'done']) $(id).hidden = id !== name; };
+const onScreen = (id) => !$(id).hidden;
+const decided = (m) => m.frames.every(f => f.decision);
+const photosIn = (list) => list.reduce((n, m) => n + m.frames.length, 0);
+
+async function load() {
+  let data;
+  try {
+    const r = await fetch('/api/cull/moments');
+    data = await r.json();
+    if (!r.ok) throw new Error(data.message);
+  } catch (e) {
+    $('start-title').textContent = 'Could not open the shoot';
+    $('start-sub').textContent = e.message || 'Is the tool still running in the terminal?';
+    return;
+  }
+  all = data.moments; moments = all; shoot = data.shoot; activeSeconds = data.active_seconds;
+  document.title = `${shoot} · Cull by moment`;
+  $('start-title').textContent = shoot;
+  $('start-sub').textContent = `${count(photosIn(all), 'photo')} in ${count(all.length, 'moment')}`;
+  const begun = all.filter(decided).length;
+  if (begun) { $('start-sub').textContent += `, ${begun.toLocaleString()} already decided`; $('go').textContent = 'Carry on culling'; }
+  $('keys-home').append($('keys').content.cloneNode(true));
+
+  const half = splitPoint();
+  const names = (list) => `${list[0].frames[0].filename} to ${list.at(-1).frames.at(-1).filename} (${count(photosIn(list), 'photo')})`;
+  if (half > 0 && half < all.length) {
+    $('first-half').textContent = `First half: ${names(all.slice(0, half))}`;
+    $('second-half').textContent = `Cull only the second half here: ${names(all.slice(half))}`;
+  } else $('test').hidden = true;
+  $('start-ready').hidden = false;
+  $('go').focus();
+}
+function splitPoint() {
+  const target = photosIn(all) / 2; let n = 0;
+  for (let i = 0; i < all.length; i++) { n += all[i].frames.length; if (n >= target) return i + 1; }
+  return all.length;
+}
+$('go').onclick = () => {
+  const part = document.querySelector('[name=part]:checked').value;
+  moments = part === '2' ? all.slice(splitPoint()) : all;
+  if (!moments.length) return;
+  const first = moments.findIndex(m => !decided(m));
+  $('go').textContent = 'Carry on culling';
+  if (first < 0) { finish(); return; }
+  open(first);
+};
+
+function open(i) {
+  // Time on the start and finish screens does not count.
+  if (onScreen('cull')) tick(); else lastSeen = performance.now();
+  at = i; visible('cull');
+  const m = moments[at];
+  marks = new Set(m.frames.flatMap((f, n) => f.decision === 'KEEP' ? [n] : []));
+  zoom = false; draw();
+  for (const next of moments.slice(at + 1, at + 5)) for (const f of next.frames) preload(f.filename);
+}
+const warm = new Map();
+function preload(name) {
+  if (warm.has(name)) return;
+  const i = new Image(); i.src = img(name, 'preview'); warm.set(name, i);
+  if (warm.size > 80) warm.delete(warm.keys().next().value);
+}
+
+// ---- Drawing one moment ----
+function layout(n, w, h, ratio, faceRow) {
+  let best = { cols: 1, size: 0 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const cw = (w - 8 * (cols - 1)) / cols, ch = (h - 8 * (rows - 1)) / rows - faceRow;
+    const size = Math.min(cw, Math.max(0, ch) * ratio);
+    if (size > best.size) best = { cols, size, rows };
+  }
+  return best;
+}
+function draw() {
+  const m = moments[at], stage = $('stage'), many = m.frames.length > 1;
+  const w = stage.clientWidth - 16, h = stage.clientHeight - 16;
+  const ratio = m.frames[0].width / m.frames[0].height;
+  const people = many ? Math.max(...m.frames.map(f => f.faces.length)) : 0;
+  let face = people ? Math.round(Math.max(64, Math.min(150, h * .17))) : 0;
+  const grid = layout(m.frames.length, w, h, ratio, face ? face + 6 : 0);
+  const rows = Math.ceil(m.frames.length / grid.cols);
+  const cell = { w: (w - 8 * (grid.cols - 1)) / grid.cols, h: (h - 8 * (rows - 1)) / rows };
+  const photoH = Math.min(cell.w / ratio, cell.h - (face ? face + 6 : 0));
+  // Faces use any height the photos leave over.
+  if (people) face = Math.floor(Math.min(320, cell.h - photoH - 6, (cell.w - 5 * (people - 1)) / people));
+  stage.style.setProperty('--photo-h', `${Math.floor(photoH)}px`);
+  stage.style.setProperty('--photo-w', `${Math.floor(photoH * ratio)}px`);
+  stage.style.gridTemplateColumns = `repeat(${grid.cols}, minmax(0, 1fr))`;
+  stage.style.gridAutoRows = 'minmax(0, 1fr)';
+  stage.classList.toggle('zoomed', zoom);
+  stage.replaceChildren(...m.frames.map((f, n) => frame(f, n, face)));
+  refresh();
+
+  const left = moments.filter(x => !decided(x)).length;
+  $('where').innerHTML = '';
+  $('where').append(Object.assign(document.createElement('b'), { textContent: `Moment ${(at + 1).toLocaleString()}` }), ` of ${moments.length.toLocaleString()}`);
+  $('names').textContent = many ? `${m.frames.length} frames` : m.frames[0].filename;
+  $('fill').style.width = `${100 * (moments.length - left) / moments.length}%`;
+}
+function frame(f, n, face) {
+  const el = document.createElement('button');
+  el.className = 'frame'; el.dataset.n = n;
+  el.setAttribute('aria-label', `Frame ${n + 1}, ${f.filename}`);
+  el.title = f.filename;
+  const photo = document.createElement('div'); photo.className = 'photo';
+  const num = document.createElement('span'); num.className = 'num'; num.textContent = n + 1;
+  const i = new Image(); i.src = img(f.filename, 'preview'); i.alt = ''; i.draggable = false;
+  photo.append(num, i); el.append(photo);
+  if (face > 20) {
+    const strip = document.createElement('div'); strip.className = 'faces'; strip.style.height = face + 'px';
+    for (const box of f.faces) strip.append(faceCrop(f, box, face));
+    el.append(strip);
+  }
+  el.onclick = (e) => { if (zoom) return; e.shiftKey ? mark(n) : keepFrame(n); };
+  return el;
+}
+function faceCrop(f, [x1, y1, x2, y2], size) {
+  // A square around the face with some room, cut from the preview.
+  const W = f.width, H = f.height;
+  const side = Math.min(Math.max((x2 - x1) * W, (y2 - y1) * H) * 1.35, W, H);
+  const left = Math.min(Math.max((x1 + x2) / 2 * W - side / 2, 0), W - side);
+  const top = Math.min(Math.max((y1 + y2) / 2 * H - side / 2, 0), H - side);
+  const k = size / side, d = document.createElement('div');
+  d.className = 'face';
+  d.style.cssText = `width:${size}px;height:${size}px;background-size:${W * k}px ${H * k}px;background-position:${-left * k}px ${-top * k}px`;
+  d.style.backgroundImage = `url("${img(f.filename, 'preview').replace(/["\\()']/g, encodeURIComponent)}")`;
+  return d;
+}
+function refresh() {
+  const m = moments[at];
+  for (const el of $('stage').children) {
+    const kept = marks.has(+el.dataset.n);
+    el.classList.toggle('kept', kept);
+    el.classList.toggle('out', !kept && decided(m));
+    el.setAttribute('aria-pressed', kept);
+  }
+  const pending = marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
+  $('marked').hidden = !pending;
+  $('marked').textContent = `Keep ${marks.size} marked (Enter)`;
+  document.querySelector('[data-do=undo]').disabled = !history.length;
+  document.querySelector('[data-do=prev]').disabled = at === 0;
+  document.querySelector('[data-do=next]').disabled = at === moments.length - 1;
+  document.querySelector('[data-do=all]').lastChild.textContent = m.frames.length > 1 ? ' Keep all' : ' Keep';
+  document.querySelector('[data-do=none]').lastChild.textContent = m.frames.length > 1 ? ' Keep none' : ' Set aside';
+}
+
+// ---- Zoom: every frame centred on its largest face, moving together ----
+function applyZoom() {
+  const m = moments[at];
+  for (const el of $('stage').children) {
+    const f = m.frames[+el.dataset.n], box = el.querySelector('.photo');
+    const [pw, ph] = [box.clientWidth, box.clientHeight], fit = Math.min(pw / f.width, ph / f.height);
+    const big = f.faces.reduce((a, b) => !a || (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a, null);
+    const cx = big ? (big[0] + big[2]) / 2 : .5, cy = big ? (big[1] + big[3]) / 2 : .5;
+    const fullImg = box.querySelector('.full'), natural = fullImg?.classList.contains('ready') ? fullImg.naturalWidth : 0;
+    // One photo pixel per screen pixel once the full picture is in, within sensible limits.
+    const scale = zoom ? Math.min(12, Math.max(2.5, (natural || f.width * 2) / devicePixelRatio / (f.width * fit))) : 1;
+    const dx = (pointer.x - .5) * 1.1 * pw / (f.width * fit * scale) * 2, dy = (pointer.y - .5) * 1.1 * ph / (f.height * fit * scale) * 2;
+    const x = (pw - f.width * fit) / 2 + Math.min(1, Math.max(0, cx + dx)) * f.width * fit;
+    const y = (ph - f.height * fit) / 2 + Math.min(1, Math.max(0, cy + dy)) * f.height * fit;
+    for (const i of box.querySelectorAll('img')) i.style.transform = zoom ? `translate(${pw / 2 - x * scale}px, ${ph / 2 - y * scale}px) scale(${scale})` : '';
+  }
+}
+function toggleZoom() {
+  zoom = !zoom; pointer = { x: .5, y: .5 };
+  $('stage').classList.toggle('zoomed', zoom);
+  for (const el of $('stage').children) {
+    const box = el.querySelector('.photo');
+    if (zoom) {
+      const i = new Image(); i.className = 'full'; i.alt = ''; i.draggable = false;
+      i.onload = () => { i.classList.add('ready'); applyZoom(); };
+      i.src = full(moments[at].frames[+el.dataset.n].filename); box.append(i);
+    } else box.querySelector('.full')?.remove();
+  }
+  applyZoom();
+}
+$('stage').addEventListener('pointermove', (e) => {
+  if (!zoom) return;
+  const box = e.target.closest('.frame')?.querySelector('.photo')?.getBoundingClientRect();
+  if (!box) return;
+  pointer = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };
+  applyZoom();
+});
+
+// ---- Deciding ----
+function keepFrame(n) { if (n < moments[at].frames.length) { marks = moments[at].frames[0].decision ? new Set([n]) : new Set([...marks, n]); decide(); } }
+function mark(n) { if (n < moments[at].frames.length) { marks.has(n) ? marks.delete(n) : marks.add(n); refresh(); } }
+function decide() {
+  const m = moments[at], decisions = {};
+  history.push({ m, before: m.frames.map(f => f.decision) });
+  m.frames.forEach((f, n) => { f.decision = marks.has(n) ? 'KEEP' : 'REJECT'; decisions[f.filename] = f.decision; });
+  save(decisions, takeTime());
+  const kept = m.frames.filter(f => f.decision === 'KEEP').map(f => f.filename);
+  $('status').textContent = kept.length ? `Kept ${kept.length > 2 ? count(kept.length, 'frame') : kept.join(' and ')}` : `Kept none of ${count(m.frames.length, 'frame')}`;
+  let next = moments.findIndex((x, i) => i > at && !decided(x));
+  if (next < 0) next = moments.findIndex(x => !decided(x));
+  next < 0 ? finish() : open(next);
+}
+function undo() {
+  const last = history.pop();
+  if (!last) return;
+  const decisions = {};
+  last.m.frames.forEach((f, n) => { f.decision = last.before[n]; decisions[f.filename] = f.decision || 'UNDONE'; });
+  save(decisions, takeTime());
+  open(Math.max(0, moments.indexOf(last.m)));
+  $('status').textContent = 'Undone';
+}
+const actions = {
+  prev: () => at > 0 && open(at - 1),
+  next: () => at < moments.length - 1 && open(at + 1),
+  undo, zoom: toggleZoom,
+  all: () => { marks = new Set(moments[at].frames.keys()); decide(); },
+  none: () => { marks.clear(); decide(); },
+  marked: () => !$('marked').hidden && decide(),
+};
+$('foot').onclick = (e) => { const b = e.target.closest('[data-do]'); if (b) { actions[b.dataset.do](); b.blur(); } };
+
+// ---- Finish ----
+function finish() {
+  if (onScreen('cull')) tick();
+  visible('done');
+  const frames = moments.flatMap(m => m.frames), kept = frames.filter(f => f.decision === 'KEEP').length;
+  const left = moments.filter(m => !decided(m)), seen = all.flatMap(m => m.frames).filter(f => f.decision).length;
+  $('done-title').textContent = left.length ? `${shoot}: so far` : `${shoot}: all decided`;
+  $('done-sub').textContent = left.length ? `${count(left.length, 'moment')} still to go.` : 'Every moment has a decision. You can still go back and change any of them.';
+  $('to-undecided').hidden = !left.length; $('to-undecided').textContent = 'Go to the next undecided moment';
+  $('raw-block').hidden = !frames.some(f => /\.(arw|cr2|cr3|nef|raf|rw2|orf)$/i.test(f.filename));
+  $('copy').disabled = $('rate').disabled = !all.some(m => m.frames.some(f => f.decision === 'KEEP'));
+  $('figures').replaceChildren();
+  const figure = (value, label) => { const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: value }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('figures').append(d); };
+  figure(kept.toLocaleString(), 'kept');
+  figure(frames.filter(f => f.decision === 'REJECT').length.toLocaleString(), 'set aside');
+  waitForSaves().then(() => fetch('/api/cull/moments')).then(r => r.json()).then(d => {
+    const s = d.active_seconds; if (!s || !seen) return;
+    figure(s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`, 'time deciding');
+    figure((seen / s * 60).toFixed(0), 'photos per minute');
+  }).catch(() => {});
+}
+const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
+$('finish').onclick = finish;
+$('help').onclick = () => { visible('start'); };
+$('back').onclick = () => open(Math.min(at, moments.length - 1));
+$('to-undecided').onclick = () => open(moments.findIndex(m => !decided(m)));
+try { $('stars').value = localStorage.getItem('cull-stars') || '1'; } catch {}
+$('stars').onchange = () => { try { localStorage.setItem('cull-stars', $('stars').value); } catch {} };
+
+async function handOver(button, result, url, busy, describe) {
+  for (const b of [$('copy'), $('rate')]) b.disabled = true;
+  result.className = 'result'; result.textContent = busy;
+  try {
+    await waitForSaves();
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stars: +$('stars').value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    result.textContent = describe(d).filter(Boolean).join(' ');
+  } catch (e) {
+    result.className = 'result bad';
+    result.textContent = e.message || 'That did not work. Is the tool still running in the terminal?';
+  }
+  for (const b of [$('copy'), $('rate')]) b.disabled = false;
+}
+$('copy').onclick = () => handOver($('copy'), $('copy-result'), '/api/cull/copy-keepers', 'Copying…', d => [
+  `Copied ${count(d.copied, 'photo')} to ${d.folder}.`,
+  d.already_there && `${count(d.already_there, 'photo')} already there, left as they were.`,
+  d.unrated && `${count(d.unrated, 'copy', 'copies')} could not be given stars.`,
+  d.missing && `${count(d.missing, 'original')} not found. Is the drive connected?`,
+  d.no_longer_keepers && `${count(d.no_longer_keepers, 'photo')} in that folder ${d.no_longer_keepers === 1 ? 'is' : 'are'} no longer a keeper; delete by hand if you like.`,
+]);
+$('rate').onclick = () => handOver($('rate'), $('rate-result'), '/api/cull/rate-originals', 'Writing stars…', d => [
+  `Starred ${count(d.rated, 'RAW file')}.`,
+  d.skipped_existing && `${count(d.skipped_existing, 'photo')} skipped because another app's .xmp file is already there.`,
+  d.not_raw && `${count(d.not_raw, 'keeper')} not a RAW file this works for; use the copies for those.`,
+  d.missing && `${count(d.missing, 'original')} not found. Is the drive connected?`,
+]);
+
+// ---- Keyboard ----
+window.addEventListener('keydown', (e) => {
+  if (!onScreen('cull') || e.ctrlKey || e.altKey) return;
+  if (e.metaKey) { if (e.code === 'KeyZ') { e.preventDefault(); undo(); } return; }
+  const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+  const run = digit ? () => (e.shiftKey ? mark : keepFrame)(digit[2] - 1)
+    : { x: actions.none, '0': actions.none, a: actions.all, z: toggleZoom, u: undo, f: finish, enter: actions.marked, arrowleft: actions.prev, arrowright: actions.next, escape: () => zoom && toggleZoom() }[e.key.toLowerCase()];
+  if (!run) return;
+  if (e.key === 'Enter' && document.activeElement?.closest('.frame, #bar, #foot')) document.activeElement.blur();
+  e.preventDefault();
+  if (e.repeat && !e.key.startsWith('Arrow')) return;
+  run();
+});
+let resizing; window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (onScreen('cull')) { zoom = false; draw(); } }, 120); });
+load();
+</script>
+</body>
+</html>

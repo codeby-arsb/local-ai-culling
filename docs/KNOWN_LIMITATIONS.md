@@ -17,7 +17,9 @@ This document lists the current known limitations, intentionally postponed featu
 - Fully tested only on macOS with Apple Silicon and Python 3.11.
 
 ## 4. Workflow Constraints
-- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume, and they are not supported on exFAT or FAT32 drives (common on external SSDs and memory cards). In those cases the two folders stay empty and a warning explains why; `final_export.csv` and the dashboard still work, and the dashboard shows the originals from where they are. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
+- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume, and they are not supported on exFAT or FAT32 drives (common on external SSDs and memory cards). In those cases the two folders stay empty and a warning explains why; `final_export.csv` and the dashboard still work, and the dashboard shows the originals from where they are. It does not edit Lightroom catalogs (`.lrcat`).
+- **Cull by moment:** New, and not yet timed against any other way of culling. Number keys reach the first nine frames; click the rest. Moments follow burst grouping, so a burst split by the grouping appears as two moments. Shoots analysed before capture times were saved are shown in filename order.
+- **Star ratings:** Checked with ExifTool, not yet in Lightroom or Capture One themselves. Stars go into JPEG copies and into `.xmp` files next to ARW, CR2, CR3, NEF, RAF, RW2 and ORF files. DNG and PNG keepers can be copied but not rated, because Adobe apps read a DNG's rating from inside the file. Apps that already imported a photo may need to be told to reread its metadata.
 - **Duplicate filenames:** Photos are identified by filename. When two photos in different subfolders share a name (for example two cameras both writing `DSC00001.JPG`), the later one in sorted path order is shown and exported as `<subfolder>__<name>`. Keep lists used by the evaluation scripts must use that name for those photos.
 - **RAW+JPEG pairs:** A RAW file and its JPEG twin (`IMG_1.CR2` and `IMG_1.JPG`) are treated as two separate photos.
 
@@ -26,7 +28,7 @@ This document lists the current known limitations, intentionally postponed featu
 - **Two-camera shoots:** The blur rule compares each photo with its neighbours in capture order, regardless of which camera took them. Camera clocks that are out of sync, or cameras with very different sharpness, make that comparison less reliable.
 
 ## 6. Intentionally Postponed Features
-- Lightroom Classic integration and XMP ratings.
+- Lightroom Classic catalog integration.
 - Custom threshold tuning in the dashboard.
 - Video file culling.
 

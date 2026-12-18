@@ -4,24 +4,30 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, Tuple
+from typing import Dict, Iterable, Tuple
 import pandas as pd
 
 from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 import uvicorn
 
+from culler.dashboard.cull_api import router as cull_router
 from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
 from culler.engine.config import AppConfig
 from culler.ranking.personalize import has_enough_background, rank_photos
-from culler.taste.library import SOURCE_DASHBOARD, TasteLibrary
+from culler.taste.library import SOURCE_DASHBOARD, UNDONE, TasteLibrary
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Local AI Culling Feedback Server")
+# Only answer requests addressed to this computer, so a website cannot reach the
+# dashboard by pointing its own domain name at 127.0.0.1.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+app.include_router(cull_router)
 
 # We will mount static directories later inside the run_server function
 # to ensure we use the correct dynamic output_dir path.
@@ -112,9 +118,7 @@ def get_images():
     # Filter out already reviewed
     reviewed_set = set()
     if feedback_csv.exists():
-        feedback_df = pd.read_csv(feedback_csv)
-        if "filename" in feedback_df.columns:
-            reviewed_set = set(feedback_df["filename"].tolist())
+        reviewed_set = set(_latest_feedback_decisions(Path(_OUTPUT_DIR)))
 
     total_images = len(df)
     total_reviewed = len(reviewed_set)
@@ -166,6 +170,33 @@ def post_feedback(feedback: FeedbackRecord):
     return {"status": "success"}
 
 
+def save_decisions(rows: Iterable[Tuple[str, str, str]], review_time_ms: float = 0.0) -> None:
+    """Saves (filename, AI classification, decision) rows here and in the taste library."""
+    feedback_csv = Path(_OUTPUT_DIR) / ".internal" / "photographer_feedback.csv"
+    feedback_csv.parent.mkdir(parents=True, exist_ok=True)
+    rows = list(rows)
+    for filename, ai, decision in rows:
+        _append_feedback_row(feedback_csv, {
+            "filename": filename,
+            "ai_classification": ai,
+            "photographer_decision": decision,
+            "override_direction": "",
+            "reason_category": "",
+            "additional_notes": "",
+            "classification_score": 0.0,
+            "review_time_ms": round(review_time_ms, 1),
+            "disagreement_severity": "None" if decision == UNDONE else get_severity(ai, decision),
+            "timestamp": datetime.now().isoformat(),
+        })
+    library = _taste_library()
+    if library is not None and _SHOOT_ID:
+        try:
+            library.record_decisions(_SHOOT_ID, {fn: dec for fn, _, dec in rows})
+        except Exception as e:
+            logger.warning(f"Could not save the decisions to the taste library: {e}")
+    update_summary()
+
+
 def _append_feedback_row(feedback_csv: Path, record: Dict[str, object]) -> None:
     """
     Appends one decision. Only a file written by an older version with different
@@ -202,6 +233,9 @@ def update_summary():
         return
 
     df = pd.read_csv(feedback_csv)
+    if "filename" in df.columns:
+        df = df.drop_duplicates(subset=["filename"], keep="last")
+    df = df[df["photographer_decision"] != UNDONE]
 
     total_reviewed = len(df)
     total_skipped = len(df[df["photographer_decision"] == "SKIPPED"])
@@ -276,7 +310,7 @@ def _latest_feedback_decisions(output_dir: Path) -> Dict[str, str]:
     return {
         str(fn): str(dec).strip()
         for fn, dec in zip(latest["filename"], latest["photographer_decision"])
-        if pd.notna(fn) and pd.notna(dec)
+        if pd.notna(fn) and pd.notna(dec) and str(dec).strip() != UNDONE
     }
 
 
@@ -618,4 +652,5 @@ def run_server(output_dir: Path, port: int = 8000):
             logger.warning(f"Preview directory {folder_path} not found.")
 
     logger.info(f"Starting feedback server on http://localhost:{port}")
+    logger.info(f"Cull moment by moment (new): http://localhost:{port}/cull")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="error")

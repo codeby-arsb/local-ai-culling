@@ -52,5 +52,7 @@ if __name__ == "__main__":
         sys.exit(1)
 
     AppConfig.load(str(Path(__file__).resolve().parent / "config.yml"))
-    print("Starting Feedback Dashboard...")
+    print(f"Cull by moment:  http://localhost:{args.port}/cull")
+    print(f"Dashboard:       http://localhost:{args.port}")
+    print("Press Ctrl+C to stop.", flush=True)
     run_server(output_dir=output_dir, port=args.port)

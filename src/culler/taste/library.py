@@ -32,6 +32,7 @@ KEEP = "KEEP"
 NOT_KEPT = "NOT_KEPT"  # set by importing a keeps folder: everything else in the shoot
 EXPLICIT_NO = {"REJECT"}  # counts as "not a keep" even while a shoot is unfinished
 IGNORED = {"SKIPPED"}
+UNDONE = "UNDONE"  # takes back a decision: the photo counts as undecided again
 
 SOURCE_DASHBOARD = "dashboard"
 SOURCE_IMPORT = "import"
@@ -156,7 +157,11 @@ class TasteLibrary:
             cur = conn.executemany(
                 """UPDATE photos SET decision = ?, decided_at = ?
                    WHERE shoot_id = ? AND filename = ?""",
-                [(str(d).strip().upper(), now, shoot_id, fn) for fn, d in decisions.items()],
+                [
+                    (None, None, shoot_id, fn) if str(d).strip().upper() == UNDONE
+                    else (str(d).strip().upper(), now, shoot_id, fn)
+                    for fn, d in decisions.items()
+                ],
             )
             conn.execute("UPDATE shoots SET updated_at = ? WHERE shoot_id = ?", (now, shoot_id))
             return cur.rowcount
