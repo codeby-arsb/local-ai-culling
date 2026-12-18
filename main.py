@@ -12,19 +12,13 @@ if src_path not in sys.path:
 
 from culler.ai.classification import classify_records  # noqa: E402
 from culler.ai.duplicates import group_duplicates  # noqa: E402
-from culler.ai.editability import editability_analysis_module  # noqa: E402
-from culler.ai.faces import faces_analysis_module  # noqa: E402
-from culler.ai.sharpness import preview_quality_module  # noqa: E402
 from culler.engine.analysis.metadata import export_metadata  # noqa: E402
 from culler.engine.cache import CacheManager  # noqa: E402
 from culler.engine.config import AppConfig  # noqa: E402
 from culler.engine.io.export import run_final_export  # noqa: E402
 from culler.engine.io.ingestion import ingest_folder  # noqa: E402
-from culler.engine.io.preview import (  # noqa: E402
-    preview_generation_module,
-    write_preview_index,
-)
-from culler.engine.pipeline import Pipeline  # noqa: E402
+from culler.engine.io.preview import thumbnail_path_for, write_preview_index  # noqa: E402
+from culler.engine.pipeline import analyse_records, default_worker_count  # noqa: E402
 
 
 def setup_logging():
@@ -52,7 +46,7 @@ def main():
     setup_logging()
     logger = logging.getLogger("CullingApp")
 
-    AppConfig.load("config.yml")
+    AppConfig.load(str(Path(__file__).resolve().parent / "config.yml"))
 
     parser = argparse.ArgumentParser(
         description="Local AI Photographer Assistant (v2 Engine)"
@@ -73,6 +67,20 @@ def main():
     )
     parser.add_argument(
         "--profile", action="store_true", help="Run the dataset profiler after analysis"
+    )
+    parser.add_argument(
+        "--open",
+        action="store_true",
+        help="Open the review dashboard in your browser when the analysis is done",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8000, help="Dashboard port for --open (default: 8000)"
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help=f"Photos analysed in parallel (default: {default_worker_count()} on this computer; 1 = one at a time)",
     )
 
     args = parser.parse_args()
@@ -102,16 +110,14 @@ def main():
     stage_timings["Ingestion"] = time.perf_counter() - t0
     logger.info(f"Initiated processing for {len(records)} records.")
 
-    pipeline = Pipeline()
-    pipeline.add_module(preview_generation_module(cache_dir))
-    pipeline.add_module(preview_quality_module())
-    pipeline.add_module(editability_analysis_module())
-    pipeline.add_module(faces_analysis_module())
-
     t0 = time.perf_counter()
-    processed_records = pipeline.process_batch(records)
+    processed_records, module_timings = analyse_records(
+        records, cache_dir, workers=args.workers
+    )
     stage_timings["PipelineBatchTotal"] = time.perf_counter() - t0
-    for mod_name, mod_dt in pipeline.module_timings.items():
+    # Per-module times are summed over all worker processes, so together they can
+    # exceed PipelineBatchTotal (wall-clock time) when photos are analysed in parallel.
+    for mod_name, mod_dt in module_timings.items():
         stage_timings[mod_name] = mod_dt
 
     t0 = time.perf_counter()
@@ -124,8 +130,10 @@ def main():
 
     t0 = time.perf_counter()
     write_preview_index(processed_records, cache_dir.parent)
+    current_previews = [r.preview_path for r in processed_records if r.preview_path]
     CacheManager(cache_dir, max_size_mb=500.0).enforce_limits(
-        protected=[r.preview_path for r in processed_records]
+        protected=current_previews
+        + [str(thumbnail_path_for(Path(p))) for p in current_previews]
     )
     stage_timings["CacheManagement"] = time.perf_counter() - t0
 
@@ -157,6 +165,10 @@ def main():
     logger.info(
         f"Stage timings ({len(processed_records)} photos, total {total_elapsed:.2f}s, {total_elapsed / n_photos:.3f}s/photo):"
     )
+    logger.info(
+        "  (per-step times below PipelineBatchTotal are added up over all worker "
+        "processes, so they can be larger than the wall-clock total)"
+    )
     for stage, sec in stage_timings.items():
         logger.info(f"  {stage}: {sec:.3f}s ({sec / n_photos:.4f}s/photo)")
 
@@ -174,6 +186,21 @@ def main():
         )
 
     logger.info("Analysis complete.")
+
+    if args.open:
+        import threading
+        import webbrowser
+
+        from culler.dashboard.feedback_server import run_server
+
+        url = f"http://localhost:{args.port}"
+        logger.info(f"Opening the dashboard at {url} (press Ctrl+C here to stop it)")
+        threading.Timer(1.5, webbrowser.open, args=(url,)).start()
+        run_server(output_dir=output_path, port=args.port)
+    else:
+        logger.info(
+            f"Review the results with: python run_dashboard.py --output {output_path}"
+        )
 
 
 if __name__ == "__main__":

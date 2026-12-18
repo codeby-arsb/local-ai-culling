@@ -46,7 +46,6 @@ Computed via `importlib.metadata` starting from `requirements.txt` and `pyprojec
 | `rawpy` | `0.27.0` | MIT | **LGPL** | Python wrapper is MIT; `rawpy` bundles LibRaw (`LGPL-2.1` / `CDDL-1.0`) |
 | `scikit-learn` | `1.9.1` | BSD-3-Clause | | |
 | `scipy` | `1.17.1` | BSD License | | |
-| `seaborn` | `0.13.2` | BSD License | | |
 | `six` | `1.17.0` | MIT | | |
 | `sounddevice` | `0.5.6` | MIT | | |
 | `starlette` | `1.6.0` | BSD-3-Clause | | |

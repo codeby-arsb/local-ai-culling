@@ -1,9 +1,10 @@
+import csv
 import glob
 import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Dict
+from typing import Dict, Tuple
 import pandas as pd
 
 from fastapi import FastAPI, Query
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 
-from culler.engine.io.preview import PREVIEW_INDEX_NAME
+from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
 from culler.ranking.personalize import rank_photos
 
@@ -66,7 +67,6 @@ def get_images():
     column_mapping = {
         "Filename": "filename",
         "Decision": "classification",
-        "Editability": "editability_score",
         "Duplicate Group": "duplicate_group_id",
         "Burst Size": "burst_size",
     }
@@ -86,8 +86,6 @@ def get_images():
     df_remaining = df[~df["filename"].isin(reviewed_set)]
 
     # Convert to list of dicts safely handling NaNs
-    import json
-
     images = json.loads(df_remaining.to_json(orient="records"))
 
     return {
@@ -119,25 +117,37 @@ def post_feedback(feedback: FeedbackRecord):
         "timestamp": datetime.now().isoformat(),
     }
 
-    df_new = pd.DataFrame([record])
-    if not feedback_csv.exists():
-        df_new.to_csv(feedback_csv, index=False)
-    else:
-        try:
+    _append_feedback_row(feedback_csv, record)
+
+    update_summary()
+    return {"status": "success"}
+
+
+def _append_feedback_row(feedback_csv: Path, record: Dict[str, object]) -> None:
+    """
+    Appends one decision. Only a file written by an older version with different
+    columns is rewritten (once), so saving stays fast however long the session gets.
+    """
+    fields = list(record.keys())
+    if feedback_csv.exists() and feedback_csv.stat().st_size > 0:
+        with open(feedback_csv, "r", newline="", encoding="utf-8") as f:
+            header = next(csv.reader(f), [])
+        if header != fields:
             df_existing = pd.read_csv(feedback_csv)
             if "override_direction" not in df_existing.columns:
                 df_existing["override_direction"] = "Legacy"
             if "review_time_ms" not in df_existing.columns:
                 df_existing["review_time_ms"] = 0.0
-
-            df_combined = pd.concat([df_existing, df_new], ignore_index=True)
+            df_combined = pd.concat([df_existing, pd.DataFrame([record])], ignore_index=True)
             df_combined.to_csv(feedback_csv, index=False)
-        except Exception:
-            # If CSV is totally broken due to previous failed append, rewrite cleanly
-            df_new.to_csv(feedback_csv, mode="a", header=False, index=False)
-
-    update_summary()
-    return {"status": "success"}
+            return
+        with open(feedback_csv, "a", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=fields).writerow(record)
+        return
+    with open(feedback_csv, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow(record)
 
 
 def update_summary():
@@ -317,16 +327,27 @@ def get_inspector_metadata(filename: str):
 
 
 
+_preview_index_cache: Dict[str, Tuple[int, Dict[str, str]]] = {}
+
+
 def _load_preview_index(output_dir: Path) -> Dict[str, str]:
+    """Reads .internal/preview_index.json once and again only when the file changes."""
     index_path = output_dir / ".internal" / PREVIEW_INDEX_NAME
-    if not index_path.exists():
+    try:
+        mtime_ns = index_path.stat().st_mtime_ns
+    except OSError:
         return {}
+    cached = _preview_index_cache.get(str(index_path))
+    if cached and cached[0] == mtime_ns:
+        return cached[1]
     try:
         data = json.loads(index_path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
     except Exception as e:
         logger.error(f"Failed to read preview index: {e}")
         return {}
+    _preview_index_cache[str(index_path)] = (mtime_ns, data)
+    return data
 
 
 def _find_preview_file(output_dir: Path, filename: str):
@@ -365,19 +386,24 @@ def _find_preview_file(output_dir: Path, filename: str):
 def serve_image(filename: str, mode: str = Query("original")):
     """
     Serve the image directly.
+    mode='thumb': small grid thumbnail (falls back to the preview for older output folders).
     mode='preview': tries to serve a lightweight preview from .internal/previews.
     mode='original': serves original image for standard web formats, or falls back to rendered preview for RAW files.
     """
     raw_extensions = {".arw", ".cr2", ".cr3", ".nef", ".dng"}
     is_raw = Path(filename).suffix.lower() in raw_extensions
 
-    if mode == "preview" or is_raw:
+    if mode in ("thumb", "preview") or is_raw:
         preview_file = _find_preview_file(Path(_OUTPUT_DIR), filename)
         if preview_file is not None:
+            if mode == "thumb":
+                thumb = thumbnail_path_for(preview_file)
+                if thumb.exists():
+                    return FileResponse(thumb)
             return FileResponse(preview_file)
 
     # 2. For original-mode non-RAW requests, serve hardlinked original exports first
-    if mode != "preview" and not is_raw:
+    if mode == "original" and not is_raw:
         for folder in ["KEEP", "REVIEW", "REJECT"]:
             path = Path(_OUTPUT_DIR) / folder / filename
             if path.exists():
@@ -395,7 +421,40 @@ def serve_image(filename: str, mode: str = Query("original")):
         if path.exists():
             return FileResponse(path)
 
+    # 5. No folders (photos on another drive or on exFAT): the original itself,
+    # but only a file listed in this run's final_export.csv.
+    if not is_raw:
+        source = _source_paths(Path(_OUTPUT_DIR)).get(filename)
+        if source and Path(source).is_file():
+            return FileResponse(source)
+
     return JSONResponse({"error": "Image not found"}, status_code=404)
+
+
+_source_path_cache: Dict[str, Tuple[int, Dict[str, str]]] = {}
+
+
+def _source_paths(output_dir: Path) -> Dict[str, str]:
+    """{filename: original path} from final_export.csv, re-read only when it changes."""
+    export_csv = output_dir / "final_export.csv"
+    try:
+        mtime_ns = export_csv.stat().st_mtime_ns
+    except OSError:
+        return {}
+    cached = _source_path_cache.get(str(export_csv))
+    if cached and cached[0] == mtime_ns:
+        return cached[1]
+    mapping: Dict[str, str] = {}
+    try:
+        with open(export_csv, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row.get("Filename") and row.get("Source Path"):
+                    mapping[row["Filename"]] = row["Source Path"]
+    except Exception as e:
+        logger.error(f"Failed to read final_export.csv: {e}")
+        return {}
+    _source_path_cache[str(export_csv)] = (mtime_ns, mapping)
+    return mapping
 
 
 @app.get("/")
@@ -422,8 +481,10 @@ def manage_session(output_dir: Path):
         logger.error(f"Failed to read session.json: {e}")
         return
 
-    feedback_csv = output_dir / "photographer_feedback.csv"
-    summary_csv = output_dir / "feedback_summary.csv"
+    internal_dir = output_dir / ".internal"
+    internal_dir.mkdir(parents=True, exist_ok=True)
+    feedback_csv = internal_dir / "photographer_feedback.csv"
+    summary_csv = internal_dir / "feedback_summary.csv"
 
     needs_archive = False
     old_id = "legacy"
@@ -454,12 +515,12 @@ def manage_session(output_dir: Path):
         try:
             if feedback_csv.exists():
                 archive_name = f"photographer_feedback_{dataset_name}_{timestamp}.csv"
-                feedback_csv.rename(output_dir / archive_name)
+                feedback_csv.rename(internal_dir / archive_name)
                 logger.info(f"Archived feedback to {archive_name}")
 
             if summary_csv.exists():
                 archive_name = f"feedback_summary_{dataset_name}_{timestamp}.csv"
-                summary_csv.rename(output_dir / archive_name)
+                summary_csv.rename(internal_dir / archive_name)
                 logger.info(f"Archived summary to {archive_name}")
         except Exception as e:
             logger.error(f"Failed during session archiving: {e}")

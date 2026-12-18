@@ -1,3 +1,4 @@
+import inspect
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
@@ -27,6 +28,17 @@ FEATURE_PLAIN_LABELS: Dict[str, Tuple[str, str]] = {
     "has_face": ("face present", "no face"),
 }
 
+
+
+def make_logistic_regression(c: float, **kwargs) -> LogisticRegression:
+    """
+    L2 logistic regression with inverse regularisation strength c. scikit-learn 1.10
+    renamed C to alpha (alpha = 1 / C, same model) and will drop C in 1.14, so the
+    setting is passed under whichever name the installed version expects.
+    """
+    if "alpha" in inspect.signature(LogisticRegression).parameters:
+        return LogisticRegression(alpha=1.0 / float(c), **kwargs)
+    return LogisticRegression(C=float(c), **kwargs)
 
 def _to_feature_matrix(X: Any, feature_names: Sequence[str] = FEATURE_NAMES) -> np.ndarray:
     if isinstance(X, pd.DataFrame):
@@ -95,8 +107,8 @@ def fit_model(
     scaler = StandardScaler()
     mat_scaled = scaler.fit_transform(mat_imp)
 
-    clf = LogisticRegression(
-        C=float(c),
+    clf = make_logistic_regression(
+        float(c),
         l1_ratio=0.0,
         class_weight="balanced",
         max_iter=1000,

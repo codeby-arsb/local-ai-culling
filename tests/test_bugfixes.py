@@ -77,7 +77,8 @@ class TestPreviewCacheKey(unittest.TestCase):
             second = generate_preview(_record(photo), cache).preview_path
             self.assertEqual(first, second)
             self.assertEqual(mtime, Path(second).stat().st_mtime_ns)
-            self.assertEqual(len(list(cache.iterdir())), 1)
+            previews = [p for p in cache.iterdir() if not p.name.endswith(".thumb.jpg")]
+            self.assertEqual(len(previews), 1)
 
 
 class TestDashboardPreviewLookup(unittest.TestCase):
@@ -210,6 +211,227 @@ class TestPreviewIndexFile(unittest.TestCase):
             b = _record(Path("/x/b.jpg"))
             path = write_preview_index([a, b], Path(tmp))
             self.assertEqual(json.loads(path.read_text()), {"a.jpg": "a.jpg.1.jpg"})
+
+
+class TestKeepFolderSurvivesRerun(unittest.TestCase):
+    def test_rerun_keeps_photographer_picks_in_keep(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "shoot" / "a.jpg"
+            _write_jpeg(src)
+            out = Path(tmp) / "out"
+            (out / "KEEP").mkdir(parents=True)
+            (out / "KEEP" / "my_pick.jpg").write_bytes(b"pick")
+            (out / "REVIEW").mkdir()
+            (out / "REVIEW" / "stale.jpg").write_bytes(b"old")
+            rec = _record(src)
+            rec.classification = "REVIEW"
+            run_final_export([rec], out)
+            self.assertTrue((out / "KEEP" / "my_pick.jpg").exists())
+            self.assertFalse((out / "REVIEW" / "stale.jpg").exists())
+            self.assertTrue((out / "REVIEW" / "a.jpg").exists())
+
+
+class TestFeedbackSession(unittest.TestCase):
+    def _session(self, out: Path, dataset_id: str) -> None:
+        (out / "session.json").write_text(
+            json.dumps({"dataset_id": dataset_id, "dataset_name": "shoot"})
+        )
+
+    def test_new_shoot_archives_previous_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            internal = out / ".internal"
+            internal.mkdir()
+            self._session(out, "first")
+            fs.manage_session(out)
+            (internal / "photographer_feedback.csv").write_text(
+                "filename,photographer_decision\nDSC00001.JPG,KEEP\n"
+            )
+            self._session(out, "second")
+            fs.manage_session(out)
+            self.assertFalse((internal / "photographer_feedback.csv").exists())
+            archived = list(internal.glob("photographer_feedback_*.csv"))
+            self.assertEqual(len(archived), 1)
+
+    def test_same_shoot_keeps_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / ".internal").mkdir()
+            self._session(out, "first")
+            fs.manage_session(out)
+            fb = out / ".internal" / "photographer_feedback.csv"
+            fb.write_text("filename,photographer_decision\nDSC00001.JPG,KEEP\n")
+            fs.manage_session(out)
+            self.assertTrue(fb.exists())
+
+    def test_feedback_rows_are_appended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fb = Path(tmp) / "photographer_feedback.csv"
+            for i, decision in enumerate(["KEEP", "REJECT", "KEEP"]):
+                fs._append_feedback_row(
+                    fb, {"filename": f"{i}.jpg", "photographer_decision": decision}
+                )
+            lines = fb.read_text().splitlines()
+            self.assertEqual(lines[0], "filename,photographer_decision")
+            self.assertEqual(len(lines), 4)
+
+    def test_older_feedback_file_is_migrated_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fb = Path(tmp) / "photographer_feedback.csv"
+            fb.write_text("filename,photographer_decision\nold.jpg,KEEP\n")
+            fs._append_feedback_row(
+                fb,
+                {"filename": "new.jpg", "photographer_decision": "REJECT",
+                 "override_direction": "", "review_time_ms": 5.0},
+            )
+            import pandas as pd
+
+            df = pd.read_csv(fb)
+            self.assertEqual(list(df["filename"]), ["old.jpg", "new.jpg"])
+            self.assertIn("review_time_ms", df.columns)
+
+
+class TestModelsFoundFromAnyFolder(unittest.TestCase):
+    def test_models_dir_is_inside_the_project(self):
+        from culler.engine.config import PROJECT_ROOT, models_dir
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CULLER_MODELS_DIR", None)
+            self.assertEqual(models_dir(), PROJECT_ROOT / "models")
+        self.assertTrue((PROJECT_ROOT / "main.py").exists())
+
+    def test_env_variable_overrides_models_dir(self):
+        from culler.engine.config import models_dir
+
+        with mock.patch.dict(os.environ, {"CULLER_MODELS_DIR": "/tmp/somewhere"}):
+            self.assertEqual(models_dir(), Path("/tmp/somewhere"))
+
+
+class TestGridThumbnails(unittest.TestCase):
+    def test_preview_comes_with_small_thumbnail(self):
+        from culler.engine.io.preview import THUMB_MAX_SIZE, thumbnail_path_for
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "a.jpg"
+            _write_jpeg(src, size=(3000, 2000))
+            cache = Path(tmp) / "previews"
+            cache.mkdir()
+            rec = generate_preview(_record(src), cache)
+            thumb = thumbnail_path_for(Path(rec.preview_path))
+            self.assertTrue(thumb.exists())
+            with Image.open(thumb) as im:
+                self.assertLessEqual(max(im.size), max(THUMB_MAX_SIZE))
+            thumb.unlink()  # an older cached preview without a thumbnail gets one on reuse
+            generate_preview(_record(src), cache)
+            self.assertTrue(thumb.exists())
+
+    def test_dashboard_serves_thumbnail_and_falls_back_to_preview(self):
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            src = out / "shoot" / "a.jpg"
+            _write_jpeg(src, size=(3000, 2000))
+            cache = out / ".internal" / "previews"
+            cache.mkdir(parents=True)
+            rec = generate_preview(_record(src), cache)
+            write_preview_index([rec], out / ".internal")
+            with mock.patch.object(fs, "_OUTPUT_DIR", out):
+                client = TestClient(fs.app)
+                thumb_bytes = client.get("/api/images/a.jpg?mode=thumb").content
+                preview_bytes = client.get("/api/images/a.jpg?mode=preview").content
+                self.assertLess(len(thumb_bytes), len(preview_bytes))
+                from culler.engine.io.preview import thumbnail_path_for
+
+                thumbnail_path_for(Path(rec.preview_path)).unlink()
+                self.assertEqual(client.get("/api/images/a.jpg?mode=thumb").content, preview_bytes)
+
+
+class TestOriginalDecodedOnce(unittest.TestCase):
+    def test_preview_step_hands_full_image_to_face_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "a.jpg"
+            _write_jpeg(src, size=(3000, 2000))
+            cache = Path(tmp) / "previews"
+            cache.mkdir()
+            rec = generate_preview(_record(src), cache)
+            self.assertEqual(rec.image_original_bgr.shape[:2], (2000, 3000))
+            with mock.patch.object(faces.cv2, "imread") as imread:
+                img = faces._load_full_resolution_bgr(rec)
+            imread.assert_not_called()
+            self.assertIs(img, rec.image_original_bgr)
+
+    def test_pipeline_drops_full_image_after_each_photo(self):
+        from culler.engine.pipeline import Pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "a.jpg"
+            _write_jpeg(src)
+            cache = Path(tmp) / "previews"
+            cache.mkdir()
+            p = Pipeline()
+            p.add_module(lambda r: generate_preview(r, cache))
+            rec = p.process(_record(src))
+            self.assertIsNone(rec.image_original_bgr)
+
+
+class TestExportWithoutHardlinks(unittest.TestCase):
+    def test_unsupported_drive_still_writes_results(self):
+        import errno
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "shoot" / "a.jpg"
+            _write_jpeg(src)
+            out = Path(tmp) / "out"
+            out.mkdir()
+            rec = _record(src)
+            rec.classification = "REVIEW"
+            err = OSError(errno.EPERM, "Operation not permitted")
+            with mock.patch("culler.engine.io.export.os.link", side_effect=err) as link:
+                run_final_export([rec, rec.model_copy(update={"filename": "b.jpg"})], out)
+            self.assertEqual(link.call_count, 1)  # stops trying after the first refusal
+            self.assertTrue((out / "final_export.csv").exists())
+            self.assertIn("NOTE", (out / "README.txt").read_text())
+
+    def test_dashboard_serves_original_listed_in_export(self):
+        from fastapi.testclient import TestClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "shoot" / "a.jpg"
+            _write_jpeg(src)
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (out / "final_export.csv").write_text(f"Filename,Decision,Source Path\na.jpg,REVIEW,{src}\n")
+            with mock.patch.object(fs, "_OUTPUT_DIR", out):
+                client = TestClient(fs.app)
+                self.assertEqual(client.get("/api/images/a.jpg?mode=original").content, src.read_bytes())
+                self.assertEqual(client.get("/api/images/other.jpg?mode=original").status_code, 404)
+
+
+class TestParallelAnalysis(unittest.TestCase):
+    def test_workers_give_same_results_in_same_order(self):
+        from culler.engine.pipeline import analyse_records, preview_modules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            photos = []
+            for i in range(6):
+                p = Path(tmp) / "shoot" / f"IMG_{i}.jpg"
+                arr = (np.random.default_rng(i).random((300, 400, 3)) * 255).astype("uint8")
+                p.parent.mkdir(parents=True, exist_ok=True)
+                Image.fromarray(arr).save(p, "JPEG")
+                photos.append(p)
+            results = {}
+            for workers in (1, 2):
+                cache = Path(tmp) / f"cache_{workers}"
+                cache.mkdir()
+                recs, timings = analyse_records(
+                    [_record(p) for p in photos], cache, workers=workers,
+                    modules_factory=preview_modules,
+                )
+                self.assertIn("PreviewQuality", timings)
+                results[workers] = [(r.filename, r.crop_sharpness, r.mean_brightness) for r in recs]
+            self.assertEqual([f for f, _, _ in results[2]], [p.name for p in photos])
+            self.assertEqual(results[1], results[2])
 
 
 if __name__ == "__main__":

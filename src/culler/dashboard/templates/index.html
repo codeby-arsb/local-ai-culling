@@ -186,14 +186,6 @@
                 <span class="value" id="ai-class">...</span>
             </div>
             <div class="reject-reason-box" id="reject-reason-box"></div>
-            <div class="info-row" id="confidence-row" style="display:none;">
-                <span class="info-label">AI Confidence:</span> 
-                <span class="badge" id="ai-confidence"></span>
-            </div>
-            <div class="info-row" id="editability-row" style="display:none; margin-top: 5px;">
-                <span class="info-label">Editability Score:</span> 
-                <span class="badge" id="ai-editability"></span>
-            </div>
         </div>
         
         <div class="stat-box" id="inspector-panel" style="display: none; border: 1px solid #007acc;">
@@ -205,26 +197,12 @@
                     <label style="display:block;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-facemesh" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Face Mesh</label>
                     <label style="display:block;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-eyes" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Eye State</label>
                 </div>
-                <div style="margin-bottom: 10px;">
-                    <div style="font-weight: bold; color: #aaa; margin-bottom: 5px; font-size: 0.85em; text-transform: uppercase;">Scene</div>
-                    <label style="display:none;margin-bottom:3px;cursor:pointer;font-size:0.9em;"><input type="checkbox" id="layer-subjects" onchange="savePrefs(); drawOverlays()" disabled style="width:auto;margin-right:8px;"> Subjects</label>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Focus</label>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Exposure</label>
-                </div>
-                <div>
-                    <div style="font-weight: bold; color: #aaa; margin-bottom: 5px; font-size: 0.85em; text-transform: uppercase;">Future</div>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Recovery</label>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Pose</label>
-                    <label style="display:block;margin-bottom:3px;cursor:pointer;color:#555;font-size:0.9em;"><input type="checkbox" disabled style="width:auto;margin-right:8px;"> Composition</label>
-                </div>
             </div>
             
             <div class="title" style="color: #007acc; margin-top: 15px; border-top: 1px solid #444; padding-top: 10px;">Expression Intelligence</div>
             <div id="expression-panel" style="font-size: 0.9em; display: none;">
                 <div style="margin-bottom: 4px;">Eyes: <strong id="expr-eyes">Unknown</strong></div>
                 <div style="margin-bottom: 4px;">Expression: <strong id="expr-type">Unknown</strong></div>
-                <div style="margin-bottom: 4px;">Visibility: <strong id="expr-vis">Unknown</strong></div>
-                <div style="margin-bottom: 4px;">Face Quality: <strong id="expr-qual">Unknown</strong></div>
             </div>
             <div id="expression-none" style="font-size: 0.9em; color: #777;">No face detected.</div>
         </div>
@@ -482,7 +460,7 @@
                 div.id = 'thumb-' + idx;
                 
                 const imgEl = document.createElement('img');
-                imgEl.src = `/api/images/${img.filename}?mode=preview`;
+                imgEl.src = `/api/images/${encodeURIComponent(img.filename)}?mode=thumb`;
                 imgEl.loading = 'lazy';
                 div.appendChild(imgEl);
 
@@ -583,7 +561,7 @@
                 }
                 
                 const imgEl = document.createElement('img');
-                imgEl.src = `/api/images/${bImg.filename}?mode=preview`;
+                imgEl.src = `/api/images/${encodeURIComponent(bImg.filename)}?mode=thumb`;
                 imgEl.loading = 'lazy';
                 
                 div.appendChild(imgEl);
@@ -713,7 +691,6 @@
                 viewer.style.display = 'none';
                 svgLayer.style.display = 'none';
                 document.getElementById('ai-class').innerText = "---";
-                document.getElementById('confidence-row').style.display = 'none';
                 if (viewMode !== 'single') renderBrowserGrid();
             }
             updateProgress();
@@ -730,7 +707,6 @@
             localStorage.setItem('layer-faces', document.getElementById('layer-faces').checked);
             localStorage.setItem('layer-eyes', document.getElementById('layer-eyes').checked);
             localStorage.setItem('layer-facemesh', document.getElementById('layer-facemesh').checked);
-            localStorage.setItem('layer-subjects', document.getElementById('layer-subjects').checked);
             localStorage.setItem('inspector-toggle', document.getElementById('inspector-toggle').checked);
         }
 
@@ -767,33 +743,6 @@
             const w = currentMetadata.image.width;
             const h = currentMetadata.image.height;
             svgLayer.setAttribute("viewBox", `0 0 ${w} ${h}`);
-            
-            // RENDERING Z-ORDER
-            // 1. Exposure (Future)
-            // 2. Recovery (Future)
-            // 3. Subjects
-            // 4. Pose (Future)
-            // 5. Face Detection
-            // 6. Face Mesh (Future)
-            // 7. Eye State
-            // 8. Focus (Future)
-            
-            // Layer 3: Subjects
-            
-            const layerSubjects = document.getElementById('layer-subjects');
-            if (layerSubjects && layerSubjects.checked && currentMetadata.subjects) {
-                currentMetadata.subjects.forEach(sub => {
-                    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-                    rect.setAttribute("x", sub.coords[0]);
-                    rect.setAttribute("y", sub.coords[1]);
-                    rect.setAttribute("width", sub.coords[2] - sub.coords[0]);
-                    rect.setAttribute("height", sub.coords[3] - sub.coords[1]);
-                    rect.setAttribute("fill", "none");
-                    rect.setAttribute("stroke", "#ff9800");
-                    rect.setAttribute("stroke-width", "4");
-                    svgLayer.appendChild(rect);
-                });
-            }
             
             // Layer 5: Face Detection
             const layerFaces = document.getElementById('layer-faces');
@@ -864,23 +813,21 @@
             
             const f = document.getElementById('layer-faces');
             const e = document.getElementById('layer-eyes');
-            const s = document.getElementById('layer-subjects');
             const fm = document.getElementById('layer-facemesh');
             
             // Restore toggles to user preferences from localStorage (default true)
             f.disabled = true; f.checked = localStorage.getItem('layer-faces') !== 'false';
             e.disabled = true; e.checked = localStorage.getItem('layer-eyes') !== 'false';
-            s.disabled = true; s.checked = localStorage.getItem('layer-subjects') !== 'false';
             fm.disabled = true; fm.checked = localStorage.getItem('layer-facemesh') === 'true';
             
             try {
-                const response = await fetch(`/api/inspector/${filename}`);
+                const response = await fetch(`/api/inspector/${encodeURIComponent(filename)}`);
                 if (response.ok) {
                     currentMetadata = await response.json();
                     
                     // Safely upgrade to full resolution original image if the user hasn't navigated away
                     if (viewMode === 'single' && images[currentIndex] && images[currentIndex].filename === filename) {
-                        document.getElementById('viewer-image').src = `/api/images/${filename}?mode=original`;
+                        document.getElementById('viewer-image').src = `/api/images/${encodeURIComponent(filename)}?mode=original`;
                     }
                     
                     if (currentMetadata) {
@@ -900,24 +847,9 @@
                             document.getElementById('expr-eyes').innerText = face.eye_state || 'Unknown';
                             document.getElementById('expr-type').innerText = face.expression_type || 'Unknown';
                             
-                            let vis = "Unknown";
-                            if (img.face_visibility_score >= 90) vis = "Full";
-                            else if (img.face_visibility_score >= 70) vis = "Partial Occlusion";
-                            else if (img.face_visibility_score > 0) vis = "Heavy Occlusion";
-                            document.getElementById('expr-vis').innerText = vis;
-                            
-                            let qual = "Unknown";
-                            if (img.face_quality_score >= 90) qual = "Excellent";
-                            else if (img.face_quality_score >= 70) qual = "Good";
-                            else if (img.face_quality_score > 0) qual = "Poor";
-                            document.getElementById('expr-qual').innerText = qual;
-                            
                         } else {
                             document.getElementById('expression-panel').style.display = 'none';
                             document.getElementById('expression-none').style.display = 'block';
-                        }
-                        if (currentMetadata.subjects && currentMetadata.subjects.length > 0) {
-                            s.disabled = false;
                         }
                     }
                     
@@ -937,7 +869,7 @@
             const img = images[currentIndex];
             
             // Load preview immediately (cached from browser grid) for instant feedback
-            viewerImage.src = `/api/images/${img.filename}?mode=preview`;
+            viewerImage.src = `/api/images/${encodeURIComponent(img.filename)}?mode=preview`;
             
             updateBurstPanel();
             resetZoom();
@@ -957,31 +889,6 @@
             } else {
                 reasonBox.innerText = '';
                 reasonBox.style.display = 'none';
-            }
-            
-            const confBadge = document.getElementById('ai-confidence');
-            const confRow = document.getElementById('confidence-row');
-            if (img.confidence_score) {
-                confBadge.innerText = `${img.confidence_score.toFixed(1)}%`;
-                confRow.style.display = 'flex';
-                // Color scale for confidence
-                if (img.confidence_score >= 80) confBadge.style.backgroundColor = '#2e7d32'; // High conf
-                else if (img.confidence_score >= 60) confBadge.style.backgroundColor = '#1565c0'; // Med conf
-                else confBadge.style.backgroundColor = '#f57c00'; // Borderline
-            } else {
-                confRow.style.display = 'none';
-            }
-            
-            const editBadge = document.getElementById('ai-editability');
-            const editRow = document.getElementById('editability-row');
-            if (img.editability_score !== undefined && img.editability_score !== null) {
-                editBadge.innerText = `${img.editability_score.toFixed(1)}`;
-                editRow.style.display = 'flex';
-                if (img.editability_score >= 85) editBadge.style.backgroundColor = '#2e7d32'; // High 
-                else if (img.editability_score >= 70) editBadge.style.backgroundColor = '#1565c0'; // Med
-                else editBadge.style.backgroundColor = '#d32f2f'; // Poor
-            } else {
-                editRow.style.display = 'none';
             }
             
             updateProgress();

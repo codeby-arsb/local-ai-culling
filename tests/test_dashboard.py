@@ -21,9 +21,7 @@ def _build_synthetic_output(out_dir: Path) -> None:
         cls = "REJECT" if is_reject else "REVIEW"
         is_pos_profile = i < 16
         reasons = (
-            "✓ Excellent Editability | ⚠ Much softer than neighbouring shots"
-            if is_reject
-            else "✓ Excellent Editability"
+            "⚠ Much softer than neighbouring shots" if is_reject else "✓ Eyes Open"
         )
         rows_cls.append(
             {
@@ -54,14 +52,12 @@ def _build_synthetic_output(out_dir: Path) -> None:
                 "Export Rank": "" if is_reject else i + 1,
                 "Filename": fn,
                 "Decision": cls,
-                "Editability": 80.0,
                 "Expression": "Smile" if is_pos_profile else "Neutral",
                 "Eye State": "Open",
                 "Face Count": 1,
                 "Reasons": reasons,
                 "Duplicate Group": "burst_a" if i in (0, 8) else f"g_{i:03d}",
                 "Burst Size": 2 if i in (0, 8) else 1,
-                "Recovery Failure": "",
                 "Source Path": f"photos/{fn}",
             }
         )

@@ -2,9 +2,11 @@ import logging
 from pathlib import Path
 from typing import List
 
-import matplotlib.pyplot as plt
-import pandas as pd
-import seaborn as sns
+import matplotlib
+
+matplotlib.use("Agg")  # files only, never opens a window
+import matplotlib.pyplot as plt  # noqa: E402
+import pandas as pd  # noqa: E402
 
 from culler.engine.models import ImageRecord
 
@@ -51,12 +53,6 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
                 "primary_face_index": r.primary_face_index,
                 "largest_face_ratio": r.largest_face_ratio,
                 "iso": r.exif.iso if r.exif else None,
-                "editability_score": r.editability_score,
-                "editability_confidence": r.editability_confidence,
-                "shadow_recovery_score": r.shadow_recovery_score,
-                "highlight_recovery_score": r.highlight_recovery_score,
-                "recovery_noise": r.recovery_noise,
-                "recovery_failure_reason": r.recovery_failure_reason,
                 "duplicate_group_id": r.duplicate_group_id,
                 "burst_size": r.burst_size,
                 "similarity_score": r.similarity_score,
@@ -141,12 +137,6 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
         "number_of_faces",
         "primary_face_index",
         "largest_face_ratio",
-        "editability_score",
-        "editability_confidence",
-        "shadow_recovery_score",
-        "highlight_recovery_score",
-        "recovery_noise",
-        "recovery_failure_reason",
         "duplicate_group_id",
         "burst_size",
         "processing_time_ms",
@@ -177,7 +167,7 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
     for metric in metrics_to_plot:
         if metric in df.columns and not df[metric].isna().all():
             plt.figure(figsize=(10, 6))
-            sns.histplot(df[metric].dropna(), kde=True, bins=30)
+            plt.hist(df[metric].dropna(), bins=30, color="#4c72b0", edgecolor="white")
             plt.title(f"Distribution of {metric}")
             plt.xlabel(metric)
             plt.ylabel("Frequency")
@@ -190,7 +180,10 @@ def generate_profiling_report(records: List[ImageRecord], output_dir: Path):
     if numeric_df.shape[1] >= 2:
         plt.figure(figsize=(12, 10))
         corr = numeric_df.corr()
-        sns.heatmap(corr, annot=False, cmap="coolwarm", vmin=-1, vmax=1)
+        plt.imshow(corr.values, cmap="coolwarm", vmin=-1, vmax=1)
+        plt.colorbar()
+        plt.xticks(range(len(corr.columns)), corr.columns, rotation=90)
+        plt.yticks(range(len(corr.columns)), corr.columns)
         plt.title("Metric Correlation Heatmap")
         plt.tight_layout()
         corr_path = profiling_dir / "correlation_heatmap.png"

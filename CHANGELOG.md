@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+- **Parallel analysis**: photos are analysed in several worker processes (all CPU cores but one, at most 8; `--workers N` to choose). Each photo's original is decoded once and shared by the preview and face steps instead of twice. Classification results are unchanged.
+- **`--open`**: `main.py` can open the review dashboard in the browser when the analysis finishes.
+- **Grid thumbnails**: small 480-pixel thumbnails next to each preview keep the dashboard grid fast on large shoots.
+- Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
+
+### Fixed
+- Re-running on the same output folder no longer empties `KEEP/`.
+- Switching the dashboard to a new shoot in the same output folder now archives the previous shoot's decisions. Before, they stayed active: photos with the same filenames were hidden as already reviewed, and old picks fed "Rank by my picks".
+- Photos on another drive or on exFAT/FAT32 no longer stop the run at the export step: the folders are skipped with a warning and the results and dashboard still work.
+- `config.yml` and the face models are found next to the project even when `main.py` is run from another folder (or from `$CULLER_MODELS_DIR`).
+- Image links in the dashboard work for filenames containing `#`, `?` or `%`.
+- "Rank by my picks" keeps working on scikit-learn 1.14+, which drops the `C` setting.
+
+### Changed
+- Saving a decision in the dashboard appends one line instead of rewriting the whole feedback file; the preview index and photo locations are cached in memory.
+
+### Removed
+- The editability score (never validated, shown in red on good photos) and its CSV columns, the "AI Confidence" row, the always-"Unknown" visibility and face-quality rows, and the disabled placeholder layers in the inspector.
+- Unused modules `blur.py`, `noise.py`, `exposure.py`, `composition.py`, `editability.py`, the old preview-based face analysis in `face_eye.py`, the empty `utils/` package and the record fields only they used.
+- The `seaborn` dependency (the `--profile` charts use matplotlib directly).
+
 ## 2.0.0-rc1 — 2026-11-26
 
 ### Added

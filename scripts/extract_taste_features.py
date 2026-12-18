@@ -32,12 +32,9 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from culler.ai.classification import classify_records  # noqa: E402
 from culler.ai.duplicates import group_duplicates  # noqa: E402
-from culler.ai.faces import faces_analysis_module  # noqa: E402
-from culler.ai.sharpness import preview_quality_module  # noqa: E402
 from culler.engine.config import AppConfig  # noqa: E402
 from culler.engine.io.ingestion import ingest_folder  # noqa: E402
-from culler.engine.io.preview import preview_generation_module  # noqa: E402
-from culler.engine.pipeline import Pipeline  # noqa: E402
+from culler.engine.pipeline import analyse_records  # noqa: E402
 
 logger = logging.getLogger("extract_taste_features")
 
@@ -56,18 +53,7 @@ def run_pipeline(input_dir: Path, out_dir: Path) -> pd.DataFrame:
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     records = ingest_folder(input_dir)
-    pipeline = Pipeline()
-    pipeline.add_module(preview_generation_module(cache_dir))
-    pipeline.add_module(preview_quality_module())
-    pipeline.add_module(faces_analysis_module())
-
-    t0 = time.perf_counter()
-    done: List = []
-    for i, r in enumerate(records, 1):
-        done.append(pipeline.process(r))
-        if i % 100 == 0 or i == len(records):
-            dt = time.perf_counter() - t0
-            logger.info(f"  analysed {i}/{len(records)} ({dt / i:.2f}s/photo)")
+    done, _ = analyse_records(records, cache_dir)
     done = group_duplicates(done)
     done = classify_records(done)
 

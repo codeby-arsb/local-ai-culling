@@ -27,7 +27,7 @@ This project started as an attempt to do that work locally. It is built and test
 
 - **It does not choose your keepers.** Earlier versions tried to pick the best frame in each burst automatically. On real shoots that did no better than picking at random, so it was removed. Every `REVIEW` photo still needs your eye.
 - **It does not judge taste.** Composition, light, mood and borderline sharpness are your call; the engine never rejects for them.
-- **There is no one-click app yet.** For now it is two commands: one to analyse a folder and one to open the dashboard.
+- **There is no drag-and-drop app yet.** For now you run one command in a terminal.
 
 ## A tour of the dashboard
 
@@ -104,15 +104,15 @@ pip install -r requirements.txt
 pip install -e . --no-deps
 ```
 
-Analyse a shoot:
+Analyse a shoot and open the dashboard in your browser when it's done:
 
 ```bash
-python main.py -i path/to/your/shoot -o output
+python main.py -i path/to/your/shoot -o output --open
 ```
 
-The first run downloads two small face models into `models/`. After that, everything runs offline.
+The first run downloads two small face models into `models/`. After that, everything runs offline. Photos are analysed on several CPU cores at once; `--workers 1` makes it use one.
 
-Open the dashboard and go to `http://localhost:8000`:
+To come back to a shoot you've already analysed, open its dashboard directly and go to `http://localhost:8000`:
 
 ```bash
 python run_dashboard.py --output output --port 8000
@@ -142,7 +142,7 @@ output/
 └── .internal/           previews and per-photo metadata used by the dashboard
 ```
 
-Hardlinks need the output folder on the same drive as the photos. They don't work on exFAT-formatted drives, which many external SSDs use; see [Known limitations](docs/KNOWN_LIMITATIONS.md).
+Hardlinks need the output folder on the same drive as the photos, and they don't work on exFAT-formatted drives, which many external SSDs use. In those cases `REVIEW/` and `REJECT/` stay empty, but `final_export.csv` and the dashboard work as usual. See [Known limitations](docs/KNOWN_LIMITATIONS.md).
 
 ### Rank by your picks from the command line
 
@@ -186,9 +186,9 @@ See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 ## Platform support
 
 - **macOS on Apple Silicon** is the only platform tested by hand.
-- **Linux, Windows and macOS** are covered by GitHub Actions CI: installation, linting and the 47 unit tests with Python 3.11 (and Python 3.12 on Linux), plus a pipeline smoke run on synthetic images.
+- **Linux, Windows and macOS** are covered by GitHub Actions CI: installation, linting and the unit tests with Python 3.11 (and Python 3.12 on Linux), plus a pipeline smoke run on synthetic images.
 - **Real-shoot testing on Windows and Linux** hasn't been done yet, and reports are welcome.
-- **Speed:** a 1,300-photo JPEG shoot takes about 11 minutes on an Apple Silicon Mac. Everything runs on the CPU for now.
+- **Speed:** about 0.16 s per photo for 24–33-megapixel JPEGs on a 10-core Apple Silicon Mac, so a 1,000-photo shoot takes under 3 minutes. Everything runs on the CPU, on several cores at once.
 
 ## Project layout
 

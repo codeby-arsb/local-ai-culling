@@ -8,7 +8,7 @@ This document lists the current known limitations, intentionally postponed featu
 - **Not supported:** `.heic` and video files are skipped.
 
 ## 2. Dataset Size, Speed, and Disk Use
-- **Speed:** Photos are processed one at a time on one CPU core. On Apple Silicon a 1,307-photo JPEG shoot took about 0.5 s per photo (about 11 minutes); a 5,000-photo shoot takes roughly 40 minutes.
+- **Speed:** Photos are analysed in up to 4 worker processes (`--workers` to change). On a 10-core Apple Silicon Mac three shoots of 24–33-megapixel JPEGs averaged about 0.16 s per photo (1,065 photos in 168 s, against 359 s before parallel analysis), so a 5,000-photo shoot takes roughly 13 minutes. Smaller computers will be slower.
 - **Burst grouping:** Each photo is compared only with the first frame of the current burst, so memory use grows linearly with shoot size.
 - **Preview cache:** Previews are stored in `<output>/.internal/previews/` and reused on later runs of the same files. The 500 MB cache limit only removes previews from earlier runs; previews of the current run are always kept because the dashboard needs them (RAW photos have no other browser-viewable image). A large shoot can therefore use more than 500 MB here.
 
@@ -17,14 +17,13 @@ This document lists the current known limitations, intentionally postponed featu
 - Fully tested only on macOS with Apple Silicon and Python 3.11.
 
 ## 4. Workflow Constraints
-- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume, and they are not supported on exFAT or FAT32 drives (common on external SSDs and memory cards); there the export step stops with an error. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
+- **Output:** The engine creates hardlinks in `REVIEW/` and `REJECT/` (and keeps an empty `KEEP/` for your own selections). Hardlinks require the input and output folders to be on the same volume, and they are not supported on exFAT or FAT32 drives (common on external SSDs and memory cards). In those cases the two folders stay empty and a warning explains why; `final_export.csv` and the dashboard still work, and the dashboard shows the originals from where they are. It does not edit Lightroom catalogs (`.lrcat`) or write XMP sidecar ratings.
 - **Duplicate filenames:** Photos are identified by filename. When two photos in different subfolders share a name (for example two cameras both writing `DSC00001.JPG`), the later one in sorted path order is shown and exported as `<subfolder>__<name>`. Keep lists used by the evaluation scripts must use that name for those photos.
 - **RAW+JPEG pairs:** A RAW file and its JPEG twin (`IMG_1.CR2` and `IMG_1.JPG`) are treated as two separate photos.
 
 ## 5. Detection Boundaries
 - **Burst grouping:** Frames are grouped when they are within 10 seconds of the burst's first frame and have similar perceptual hashes. Fast-moving subjects can split one burst into several groups; the thresholds are hard-coded.
 - **Two-camera shoots:** The blur rule compares each photo with its neighbours in capture order, regardless of which camera took them. Camera clocks that are out of sync, or cameras with very different sharpness, make that comparison less reliable.
-- **Editability and composition scores** are computed for information only and do not affect `REVIEW`/`REJECT`.
 
 ## 6. Intentionally Postponed Features
 - Lightroom Classic integration and XMP ratings.

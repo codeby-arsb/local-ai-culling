@@ -36,7 +36,6 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -45,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from culler.ranking.personalize import FEATURE_NAMES  # noqa: E402
+from culler.ranking.personalize import FEATURE_NAMES, make_logistic_regression  # noqa: E402
 from scripts.eval_ranking import (  # noqa: E402
     _auc_and_recall30,
     make_fav_from_anywhere_split,
@@ -90,7 +89,7 @@ def make_model(c: float):
     return make_pipeline(
         SimpleImputer(strategy="median", keep_empty_features=True),
         StandardScaler(),
-        LogisticRegression(C=c, class_weight="balanced", max_iter=3000),
+        make_logistic_regression(c, class_weight="balanced", max_iter=3000),
     )
 
 

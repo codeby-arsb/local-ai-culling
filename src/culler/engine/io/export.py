@@ -1,4 +1,5 @@
 import csv
+import errno
 import hashlib
 import json
 import logging
@@ -13,6 +14,26 @@ from culler.engine.models import ImageRecord
 logger = logging.getLogger(__name__)
 
 
+# errno values meaning "this file system cannot make hardlinks" rather than a one-off failure
+_NO_HARDLINK_ERRNOS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK}
+
+
+def _different_drive_reason(records: List[ImageRecord], output_dir: Path) -> str:
+    """Returns why hardlinks cannot work (photos on another drive), or '' if they may."""
+    first = next(
+        (r for r in records if r.original_path and os.path.exists(r.original_path)), None
+    )
+    if first is None:
+        return ""
+    src_drive = os.path.splitdrive(os.path.abspath(first.original_path))[0].lower()
+    dst_drive = os.path.splitdrive(os.path.abspath(output_dir))[0].lower()
+    if (src_drive and dst_drive and src_drive != dst_drive) or (
+        os.stat(first.original_path).st_dev != os.stat(output_dir).st_dev
+    ):
+        return "the photos and the output folder are on different drives"
+    return ""
+
+
 def run_final_export(records: List[ImageRecord], output_dir: Path):
     """
     Executes the final export stage, creating KEEP, REVIEW, and REJECT folders
@@ -24,40 +45,27 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
     mode = AppConfig.get("export.mode", "hardlink")
     prefix_rank = AppConfig.get("export.prefix_rank", False)
 
-    # 1. Create output folders (keep KEEP/ directory intact for dashboard/manual export)
+    # 1. Create output folders. REVIEW/ and REJECT/ are rebuilt on every run;
+    # KEEP/ belongs to the photographer and is never emptied.
     dirs = {
         "KEEP": output_dir / "KEEP",
         "REVIEW": output_dir / "REVIEW",
         "REJECT": output_dir / "REJECT",
     }
-    for d in dirs.values():
+    for name, d in dirs.items():
         d.mkdir(parents=True, exist_ok=True)
+        if name == "KEEP":
+            continue
         for f in d.iterdir():
             if f.is_file():
                 f.unlink()
 
-    # 2. Check Volume Restrictions (if mode is hardlink and we have records)
-    if mode == "hardlink" and records:
-        for r in records:
-            if r.original_path and os.path.exists(r.original_path):
-                src_stat = os.stat(r.original_path)
-                dst_stat = os.stat(output_dir)
-                src_drive = os.path.splitdrive(os.path.abspath(r.original_path))[
-                    0
-                ].lower()
-                dst_drive = os.path.splitdrive(os.path.abspath(output_dir))[0].lower()
-
-                if (src_drive and dst_drive and src_drive != dst_drive) or (
-                    src_stat.st_dev != dst_stat.st_dev
-                ):
-                    error_msg = (
-                        f"Export aborted: Hardlinks require input and output directories to be on the same storage volume. "
-                        f"Input device '{src_stat.st_dev}' ({src_drive or 'primary'}), "
-                        f"Output device '{dst_stat.st_dev}' ({dst_drive or 'primary'})."
-                    )
-                    logger.error(error_msg)
-                    raise RuntimeError(error_msg)
-                break
+    # 2. Hardlinks only work when photos and output are on the same drive, and not at
+    # all on exFAT/FAT32 (common for external SSDs and cards). In those cases the
+    # folders are skipped; final_export.csv and the dashboard still work.
+    links_skipped_reason = ""
+    if mode == "hardlink":
+        links_skipped_reason = _different_drive_reason(records, output_dir)
 
     # 3. Categorize and Sort deterministically
     grouped = {"KEEP": [], "REVIEW": [], "REJECT": []}
@@ -82,12 +90,18 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
             target_path = dirs[cls] / target_filename
 
             if mode == "hardlink":
-                try:
-                    os.link(r.original_path, target_path)
-                except Exception as e:
-                    logger.error(
-                        f"Failed to create hardlink for {r.original_path}: {e}"
-                    )
+                if not links_skipped_reason:
+                    try:
+                        os.link(r.original_path, target_path)
+                    except OSError as e:
+                        if e.errno in _NO_HARDLINK_ERRNOS:
+                            links_skipped_reason = (
+                                "the drive does not support hardlinks (exFAT and FAT32 drives don't)"
+                            )
+                        else:
+                            logger.error(
+                                f"Failed to create hardlink for {r.original_path}: {e}"
+                            )
             else:
                 logger.warning(
                     f"Unsupported export mode '{mode}'. Skipping {r.filename}."
@@ -98,19 +112,23 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
                     "Export Rank": rank if cls != "REJECT" else "",
                     "Filename": r.filename,
                     "Decision": cls,
-                    "Editability": round(r.editability_score, 2)
-                    if r.editability_score is not None
-                    else "",
                     "Expression": r.expression_type or "",
                     "Eye State": r.eye_state or "",
                     "Face Count": r.face_count if r.face_count is not None else "",
                     "Reasons": r.get_human_readable_reasons(),
                     "Duplicate Group": r.duplicate_group_id or "",
                     "Burst Size": r.burst_size if r.burst_size is not None else "",
-                    "Recovery Failure": r.recovery_failure_reason or "",
                     "Source Path": r.original_path,
                 }
             )
+
+    if links_skipped_reason:
+        logger.warning(
+            f"REVIEW/ and REJECT/ were not filled because {links_skipped_reason}. "
+            "Your results are in final_export.csv and the dashboard works as usual. "
+            "To get the folders too, choose an output folder on the same drive as the photos, "
+            "on a drive formatted as APFS, Mac OS Extended or NTFS."
+        )
 
     # 5. Generate CSV
     csv_path = output_dir / "final_export.csv"
@@ -136,6 +154,11 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
         "• The original photographs remain completely untouched.\n\n"
         "You can import these folders directly into Adobe Lightroom or your editor of choice.\n"
     )
+    if links_skipped_reason:
+        readme_content += (
+            f"\nNOTE: REVIEW/ and REJECT/ are empty for this run because {links_skipped_reason}.\n"
+            "Every decision is listed in final_export.csv.\n"
+        )
     with open(readme_path, "w", encoding="utf-8") as f:
         f.write(readme_content)
 

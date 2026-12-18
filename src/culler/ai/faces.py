@@ -8,7 +8,7 @@ import numpy as np
 
 from culler.ai.face_eye import analyze_blendshapes, get_face_landmarker
 from culler.ai.face_eye import eyes_closed as eyes_closed
-from culler.engine.config import AppConfig
+from culler.engine.config import AppConfig, find_model
 from culler.engine.io.preview import open_raw_embedded_image
 from culler.engine.models import ImageRecord
 
@@ -34,17 +34,13 @@ _face_detector = None
 
 
 def _resolve_yunet_model_path() -> Optional[Path]:
-    p_models = Path("models") / "face_detection_yunet_2023mar.onnx"
+    p_models = find_model("face_detection_yunet_2023mar.onnx")
     if p_models.exists():
         return p_models
-    p_root = Path("face_detection_yunet_2023mar.onnx")
-    if p_root.exists():
-        return p_root
 
     p_models.parent.mkdir(parents=True, exist_ok=True)
     logger.info(
-        "YuNet face detection model not found in models/ or root. "
-        "Downloading to models/face_detection_yunet_2023mar.onnx for face analysis..."
+        f"YuNet face detection model not found. Downloading it once to {p_models}..."
     )
     try:
         urllib.request.urlretrieve(YUNET_DOWNLOAD_URL, str(p_models))
@@ -91,6 +87,11 @@ def _load_raw_embedded_bgr(record: ImageRecord) -> Optional[np.ndarray]:
     (both use open_raw_embedded_image). Returns None if it is missing, unreadable, or
     not larger than the cached preview (then the preview is used as before).
     """
+    cached_max_side = max(record.preview_width or 0, record.preview_height or 0)
+    if record.image_original_bgr is not None:  # already decoded while making the preview
+        if max(record.image_original_bgr.shape[:2]) <= cached_max_side:
+            return None
+        return record.image_original_bgr
     try:
         image = open_raw_embedded_image(Path(record.original_path))
     except Exception as e:
@@ -98,7 +99,6 @@ def _load_raw_embedded_bgr(record: ImageRecord) -> Optional[np.ndarray]:
         return None
     if image is None:
         return None
-    cached_max_side = max(record.preview_width or 0, record.preview_height or 0)
     if max(image.size) <= cached_max_side:
         return None
     return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
@@ -121,6 +121,9 @@ def _load_full_resolution_bgr(record: ImageRecord) -> Optional[np.ndarray]:
         if record.preview_path:
             return cv2.imread(record.preview_path, cv2.IMREAD_COLOR)
         return None
+
+    if record.image_original_bgr is not None:  # already decoded while making the preview
+        return record.image_original_bgr
 
     orig_path = Path(record.original_path)
     if orig_path.exists():

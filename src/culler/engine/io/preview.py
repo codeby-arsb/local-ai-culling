@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
+import cv2
+import numpy as np
 from PIL import Image, ImageOps
 import rawpy
 
@@ -17,6 +19,9 @@ logger = logging.getLogger(__name__)
 PREVIEW_MAX_SIZE = (1920, 1080)
 
 RAW_EXTENSIONS = {".arw", ".cr2", ".cr3", ".nef", ".dng"}
+
+# Small copies for the dashboard's grid view, so scrolling a big shoot stays fast.
+THUMB_MAX_SIZE = (480, 480)
 
 # Bump when the way previews are rendered changes, so old cached files are not reused.
 PREVIEW_FORMAT_VERSION = 1
@@ -43,6 +48,25 @@ def preview_filename_for(record: ImageRecord) -> str:
     return f"{record.filename}.{preview_cache_key(Path(record.original_path))}.jpg"
 
 
+def thumbnail_path_for(preview_path: Path) -> Path:
+    """'<name>.<key>.jpg' -> '<name>.<key>.thumb.jpg' next to it."""
+    return preview_path.with_name(preview_path.stem + ".thumb.jpg")
+
+
+def _ensure_thumbnail(preview_path: Path) -> None:
+    thumb_path = thumbnail_path_for(preview_path)
+    if thumb_path.exists():
+        return
+    try:
+        with Image.open(preview_path) as img:
+            img.thumbnail(THUMB_MAX_SIZE)
+            tmp_path = thumb_path.with_name(thumb_path.name + ".tmp")
+            img.convert("RGB").save(tmp_path, "JPEG", quality=80)
+        os.replace(tmp_path, thumb_path)
+    except Exception as e:
+        logger.warning(f"Could not make grid thumbnail for {preview_path.name}: {e}")
+
+
 def open_raw_embedded_image(original_path: Path) -> Optional[Image.Image]:
     """
     Returns the RAW file's embedded preview at its native size (RGB, EXIF orientation
@@ -61,6 +85,11 @@ def open_raw_embedded_image(original_path: Path) -> Optional[Image.Image]:
         else:
             return None
         return image.convert("RGB")
+
+
+def _to_bgr(image: Image.Image) -> np.ndarray:
+    """RGB PIL image -> BGR array, as cv2.imread would return it (identical pixels for JPEGs)."""
+    return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
 
 
 def _decode_raw_half_size(original_path: Path) -> Image.Image:
@@ -86,6 +115,7 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
 
     if preview_path.exists():
         record.preview_path = str(preview_path)
+        _ensure_thumbnail(preview_path)
         return record
 
     ext = record.file_extension.lower()
@@ -99,6 +129,8 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
                         f"No usable embedded preview in {record.filename}, performing basic decoding (slow)."
                     )
                     image = _decode_raw_half_size(original_path)
+                else:
+                    record.image_original_bgr = _to_bgr(image)
                 image.thumbnail(PREVIEW_MAX_SIZE)
                 _save_preview_atomically(image, preview_path)
             except Exception as e:
@@ -111,11 +143,13 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
                 # Convert to RGB to avoid alpha channel issues in JPEG
                 if img.mode != "RGB":
                     img = img.convert("RGB")
+                record.image_original_bgr = _to_bgr(img)
                 img.thumbnail(PREVIEW_MAX_SIZE)
                 _save_preview_atomically(img, preview_path)
 
         if preview_path.exists():
             record.preview_path = str(preview_path)
+            _ensure_thumbnail(preview_path)
         else:
             logger.error(f"Failed to generate preview for {record.filename}")
 

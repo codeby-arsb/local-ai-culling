@@ -23,10 +23,6 @@ class ExifData(BaseModel):
 
 
 class ImageRecord(BaseModel):
-    # --- System Metadata ---
-    analysis_version: str = "2.0"
-    processing_timestamp: Optional[datetime] = None
-
     # --- File Information ---
     original_path: str
     preview_path: Optional[str] = None
@@ -42,24 +38,6 @@ class ImageRecord(BaseModel):
     crop_sharpness: Optional[float] = None
     tile_p90_sharpness: Optional[float] = None
     mean_brightness: Optional[float] = None
-
-    # Legacy technical metrics (kept optional for backward compatibility with inactive modules)
-    blur_score: Optional[float] = None
-    global_sharpness: Optional[float] = None
-    face_sharpness: Optional[float] = None
-    eye_sharpness: Optional[float] = None
-    underexposure_score: Optional[float] = None
-    overexposure_score: Optional[float] = None
-    luminance_noise: Optional[float] = None
-    color_noise: Optional[float] = None
-
-    # --- 1.5 Editability Engine ---
-    editability_score: Optional[float] = None
-    editability_confidence: Optional[float] = None
-    shadow_recovery_score: Optional[float] = None
-    highlight_recovery_score: Optional[float] = None
-    recovery_noise: Optional[float] = None
-    recovery_failure_reason: Optional[str] = None
 
     # --- 2. Face Metrics (YuNet + MediaPipe blendshapes) ---
     face_count: Optional[int] = None
@@ -87,19 +65,14 @@ class ImageRecord(BaseModel):
     expression_type: Optional[str] = None
     face_visibility_score: Optional[float] = None
     face_quality_score: Optional[float] = None
-    eye_confidence: Optional[float] = None
 
-    # --- 3. Composition Metrics (inactive by default) ---
-    tilt_angle: Optional[float] = None
-    composition_score: Optional[float] = None
-
-    # --- 4. Duplicate / Burst Grouping ---
+    # --- 3. Duplicate / Burst Grouping ---
     duplicate_group_id: Optional[str] = None
     burst_size: Optional[int] = None
     perceptual_hash: Optional[str] = None
     similarity_score: Optional[float] = None
 
-    # --- 5. Classification ---
+    # --- 4. Classification ---
     classification: str = ClassificationType.UNCLASSIFIED.value
     classification_reasons: List[str] = Field(default_factory=list)
 
@@ -109,6 +82,9 @@ class ImageRecord(BaseModel):
     # --- Transient Data (Not serialized) ---
     image_bgr: Any = Field(default=None, exclude=True)
     image_gray: Any = Field(default=None, exclude=True)
+    # Full-size image decoded while making the preview, reused by face detection so
+    # the original is not decoded a second time. Dropped after each photo.
+    image_original_bgr: Any = Field(default=None, exclude=True)
 
     def get_human_readable_reasons(self) -> str:
         positives: List[str] = []
@@ -116,8 +92,6 @@ class ImageRecord(BaseModel):
 
         if self.eye_state == "Open":
             positives.append("✓ Eyes Open")
-        if self.editability_score is not None and self.editability_score >= -5.0:
-            positives.append("✓ Excellent Editability")
         if (
             self.face_visibility_score is not None
             and self.face_visibility_score >= 90.0
@@ -130,15 +104,6 @@ class ImageRecord(BaseModel):
         for reason in self.classification_reasons:
             warnings.append(f"⚠ {reason}")
 
-        if self.luminance_noise is not None:
-            if self.luminance_noise >= 30.0:
-                warnings.append("⚠ High Noise")
-            elif self.luminance_noise >= 15.0:
-                warnings.append("⚠ Moderate Noise")
-        if self.underexposure_score is not None and self.underexposure_score > 20.0:
-            warnings.append("⚠ Underexposed")
-        if self.overexposure_score is not None and self.overexposure_score > 15.0:
-            warnings.append("⚠ Overexposed")
         if self.eye_state in ["Both Eyes Closed", "One Eye Closed", "Closed"]:
             if "⚠ Eyes closed" not in warnings:
                 warnings.append("⚠ Eyes Closed")

@@ -1,10 +1,36 @@
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List
 
 import yaml
 
 logger = logging.getLogger(__name__)
+
+# The repository folder (holding main.py, config.yml and models/) when running from source.
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def models_dir() -> Path:
+    """
+    Where the face models live: $CULLER_MODELS_DIR if set, else <project>/models, so
+    running main.py from another folder does not download the models a second time.
+    """
+    env = os.environ.get("CULLER_MODELS_DIR")
+    if env:
+        return Path(env)
+    if (PROJECT_ROOT / "main.py").exists():
+        return PROJECT_ROOT / "models"
+    return Path.cwd() / "models"
+
+
+def find_model(filename: str) -> Path:
+    """Returns the first existing copy of a model file, or the path to download it to."""
+    preferred = models_dir() / filename
+    for candidate in (preferred, Path("models") / filename, Path(filename)):
+        if candidate.exists():
+            return candidate
+    return preferred
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "modules": {
@@ -37,10 +63,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 class AppConfig:
     _instance = None
     _config: Dict[str, Any] = {}
+    loaded_path: str = ""
 
     @classmethod
     def load(cls, config_path: str = "config.yml"):
         path = Path(config_path)
+        cls.loaded_path = str(path)
         if path.exists():
             with open(path, "r", encoding="utf-8") as f:
                 cls._config = yaml.safe_load(f) or {}
