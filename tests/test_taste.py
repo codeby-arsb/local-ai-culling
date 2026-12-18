@@ -77,9 +77,9 @@ class TestLibrary(unittest.TestCase):
 
     def test_library_stores_no_paths(self):
         df = _features(5, "a", 0)
-        df["original_path"] = "/Users/someone/private/a.jpg"
+        df["original_path"] = "/home/someone/private/a.jpg"
         self.lib.add_shoot("s1", "A", df)
-        self.assertNotIn(b"/Users/someone", self.lib.path.read_bytes())
+        self.assertNotIn(b"/home/someone", self.lib.path.read_bytes())
 
     def test_match_keeps_by_name_without_extension(self):
         with tempfile.TemporaryDirectory() as tmp:
