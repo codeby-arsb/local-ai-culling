@@ -15,7 +15,9 @@ import uvicorn
 
 from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
-from culler.ranking.personalize import rank_photos
+from culler.engine.config import AppConfig
+from culler.ranking.personalize import has_enough_background, rank_photos
+from culler.taste.library import SOURCE_DASHBOARD, TasteLibrary
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +39,41 @@ class FeedbackRecord(BaseModel):
 
 
 _OUTPUT_DIR = None
+_SHOOT_ID = None  # this output folder's dataset_id in the taste library, once registered
+
+
+def _taste_library():
+    """The taste library, or None when it is switched off (taste.enabled: false)."""
+    if not AppConfig.get("taste.enabled", True):
+        return None
+    return TasteLibrary()
+
+
+def sync_taste_library(output_dir: Path) -> None:
+    """
+    Registers this shoot in the taste library and copies in the decisions already
+    made in its dashboard, so they count for later shoots. Never stops the dashboard.
+    """
+    global _SHOOT_ID
+    _SHOOT_ID = None
+    library = _taste_library()
+    if library is None:
+        return
+    try:
+        session = json.loads((output_dir / "session.json").read_text(encoding="utf-8"))
+        features_df = load_pipeline_features(output_dir)
+        shoot_id = session["dataset_id"]
+        library.add_shoot(
+            shoot_id, session.get("dataset_name") or output_dir.name, features_df,
+            source=SOURCE_DASHBOARD,
+        )
+        decisions = _latest_feedback_decisions(output_dir)
+        if decisions:
+            library.record_decisions(shoot_id, decisions)
+        _SHOOT_ID = shoot_id
+        logger.info(f"Taste library: {library.path} ({len(library.shoots())} shoots)")
+    except Exception as e:
+        logger.warning(f"Taste library not updated for this shoot: {e}")
 
 
 def get_severity(ai: str, human: str) -> str:
@@ -118,6 +155,12 @@ def post_feedback(feedback: FeedbackRecord):
     }
 
     _append_feedback_row(feedback_csv, record)
+    library = _taste_library()
+    if library is not None and _SHOOT_ID:
+        try:
+            library.record_decisions(_SHOOT_ID, {feedback.filename: feedback.photographer_decision})
+        except Exception as e:
+            logger.warning(f"Could not save the decision to the taste library: {e}")
 
     update_summary()
     return {"status": "success"}
@@ -251,8 +294,23 @@ def post_rank():
     decisions = _latest_feedback_decisions(output_dir)
     picks = [fn for fn, dec in decisions.items() if dec == "KEEP"]
 
-    if len(picks) < 8:
-        msg = f"Mark at least 8 photos as KEEP first; you have {len(picks)}."
+    background = None
+    library = _taste_library()
+    if library is not None:
+        try:
+            background = library.training_rows(exclude_shoot=_SHOOT_ID)
+        except Exception as e:
+            logger.warning(f"Could not read the taste library: {e}")
+    use_background = has_enough_background(background)
+    if not use_background:
+        background = None
+
+    not_enough = (
+        "Mark at least 8 photos as KEEP first; you have {n}. Or teach it from shoots "
+        "you've already culled: python -m culler.taste import --output <output> --keeps <keeps folder>"
+    )
+    if len(picks) < 8 and not use_background:
+        msg = not_enough.format(n=len(picks))
         return JSONResponse({"message": msg, "detail": msg}, status_code=400)
 
     try:
@@ -262,8 +320,13 @@ def post_rank():
 
     valid_filenames = set(features_df["filename"].astype(str))
     valid_picks = [p for p in picks if p in valid_filenames]
-    if len(valid_picks) < 8:
-        msg = f"Mark at least 8 photos as KEEP first; you have {len(valid_picks)}."
+    # Earlier shoots only stand in until this shoot has 8 picks. Tested on five shoots,
+    # they ranked about as well as 8-16 picks, but adding them to 8+ picks did not
+    # help on average, so from 8 picks on the ranking uses this shoot's picks alone.
+    if len(valid_picks) >= 8:
+        use_background, background = False, None
+    if len(valid_picks) < 8 and not use_background:
+        msg = not_enough.format(n=len(valid_picks))
         return JSONResponse({"message": msg, "detail": msg}, status_code=400)
 
     try:
@@ -272,6 +335,7 @@ def post_rank():
             picks=valid_picks,
             burst_ids=features_df.get("duplicate_group_id"),
             min_picks=8,
+            background=background,
         )
     except ValueError as e:
         msg = str(e)
@@ -300,6 +364,8 @@ def post_rank():
 
     return {
         "pick_count": len(valid_picks),
+        "library_shoots": int(background["shoot_id"].nunique()) if use_background else 0,
+        "library_keeps": int(background["is_keep"].sum()) if use_background else 0,
         "top_weights": top_weights[:3],
         "ranked": ranked_items,
     }
@@ -539,6 +605,7 @@ def run_server(output_dir: Path, port: int = 8000):
 
     # 1. Manage session (archive old data if dataset changed)
     manage_session(output_dir)
+    sync_taste_library(output_dir)
 
     # Mount previews statically from visual export folders
     for folder in ["keep_preview", "review_preview", "reject_preview"]:

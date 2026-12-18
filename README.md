@@ -152,6 +152,21 @@ python -m culler.ranking --output output --picks picks.txt --out output/ranking.
 
 `picks.txt` lists one filename per line. You need at least 8 picks (16 is better). Ranking only reorders photos; it never rejects anything.
 
+### Your taste library
+
+Every KEEP or REJECT you press in the dashboard is also saved to one local file, `~/.local-ai-culling/taste.db`, so "Rank by my picks" can learn from your earlier shoots, not just the one in front of you. Once it holds at least 20 of your keeps, the button works before you've picked anything in a new shoot.
+
+You can fill it from shoots you've already culled elsewhere: analyse the shoot, then point it at the folder of photos you kept (matched by name, so JPEG exports of RAW keeps work):
+
+```bash
+python main.py -i path/to/old_shoot -o old_shoot_output
+python -m culler.taste import --output old_shoot_output --keeps path/to/old_shoot_keeps
+python -m culler.taste list                 # what it has learned from
+python -m culler.taste forget "old_shoot"   # remove a shoot again
+```
+
+A shoot counts in full (every photo you didn't keep as "not kept") once it was imported this way or you've decided every photo in the dashboard. Until then only your explicit KEEP and REJECT presses count.
+
 ## Where this is heading
 
 The long-term goal is a culling assistant that learns your own taste. The workflow would be:
@@ -161,9 +176,18 @@ The long-term goal is a culling assistant that learns your own taste. The workfl
 3. **You flip anything it got wrong.**
 4. **It learns from every correction, across all your shoots,** so over time you spend less time double-checking it.
 
-Early experiments ([`scripts/eval_taste.py`](scripts/eval_taste.py)) show where things stand:
+Step 4 has started: the [taste library](#your-taste-library) remembers your decisions across shoots. Where things stand, tested on five of the photographer's shoots (each one ranked using the other four):
 
-- **Learning from past shoots works.** Learning from a photographer's earlier shoots ranked their keeps better than learning from the current shoot alone (AUC 0.70 → 0.76 and 0.61 → 0.66 on two shoots).
+| | Rank quality (AUC, 0.5 = chance) | Keeps in the top 30% (chance 30%) |
+| :--- | :---: | :---: |
+| No picks, earlier shoots only | 0.60 | 40% |
+| 8 picks in this shoot | 0.58 | 40% |
+| 16 picks in this shoot | 0.60 | 42% |
+| Earlier shoots + 8 or 16 picks | 0.58–0.59 | 37–39% |
+
+- **Earlier shoots replace the first picks.** With no picks at all, your earlier shoots rank a new shoot about as well as 8–16 picks do, so ranking is available as soon as a shoot opens.
+- **They don't add to picks yet.** Mixing earlier shoots into 8+ picks was no better on average (better on two shoots, worse on three), so from 8 picks on, ranking uses the current shoot's picks only.
+- **All of this is still weak.** The ranking only sees seven face numbers (smile, blinks, gaze and so on), which says little about composition, moment or light.
 - **Picking between near-identical frames is the hard part.** Image-understanding models (CLIP, DINOv2, run locally) helped on an event shoot. On a portrait shoot they didn't, because most decisions there were between near-identical frames.
 
 Choosing between those twins is the current research focus. Later, an opt-in "show me every photo of this person" view is planned, also fully local.
@@ -171,6 +195,8 @@ Choosing between those twins is the current research focus. Later, an opt-in "sh
 See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 
 ## Privacy and network
+
+- **The taste library stays on your computer.** `~/.local-ai-culling/taste.db` holds photo filenames, the shoot's folder name, seven face numbers per photo (smile, blink and so on) and your decisions. It holds no photos, previews or file paths. Set `taste: enabled: false` in `config.yml` to stop recording, or delete the file to start over.
 
 - **Two downloads, once.** The only downloads are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`) on first run. After that, analysis gives identical results with the network switched off.
 - **MediaPipe tries to send logs to Google.** The MediaPipe library tries to reach a Google logging service (Clearcut) on its own. With the network blocked those attempts fail harmlessly. With it allowed, we measured about 4.9 KB sent and 5.5 KB received in a 4-minute run. We have not inspected what is sent, and MediaPipe has no setting to turn it off.
@@ -200,6 +226,7 @@ src/culler/ai/           sharpness, faces and expressions, bursts, reject rules
 src/culler/engine/       pipeline, previews, ingestion, export, caching
 src/culler/dashboard/    local web dashboard (FastAPI + one HTML page)
 src/culler/ranking/      "rank by my picks" model
+src/culler/taste/        taste library: your decisions from every shoot
 scripts/                 evaluation and research scripts
 tests/                   unit tests
 docs/                    limitations, roadmap, architecture notes

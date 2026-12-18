@@ -382,6 +382,9 @@
             document.getElementById('rank-banner').style.display = 'none';
         }
 
+        const PICKS_RANK_NOTE = document.getElementById('rank-banner-note').innerText;
+        const LIBRARY_RANK_NOTE = "Experimental. Until you have 8 picks in this shoot, it uses what you kept in earlier shoots. Tested on five shoots with no picks, it put on average 40% of the keepers in the top 30% of the order (chance would be 30%), about as well as 8 to 16 picks. From 8 picks on it uses this shoot's picks only. It never rejects photos and does not choose the best frame in a burst.";
+
         async function rankByPicks() {
             try {
                 const res = await fetch('/api/rank', { method: 'POST' });
@@ -415,8 +418,13 @@
                 const weightsText = (data.top_weights && data.top_weights.length > 0)
                     ? data.top_weights.join(', ')
                     : 'none';
+                const basis = data.library_shoots > 0
+                    ? `Based on ${data.pick_count} picks here and ${data.library_keeps} keeps from ${data.library_shoots} earlier shoot${data.library_shoots === 1 ? '' : 's'}`
+                    : `Based on ${data.pick_count} picks`;
                 document.getElementById('rank-banner-meta').innerText =
-                    `Based on ${data.pick_count} picks · Leaning on right now (changes with your picks): ${weightsText}`;
+                    `${basis} · Leaning on right now (changes with your picks): ${weightsText}`;
+                document.getElementById('rank-banner-note').innerText = data.library_shoots > 0
+                    ? LIBRARY_RANK_NOTE : PICKS_RANK_NOTE;
                 document.getElementById('rank-banner').style.display = 'flex';
                 applyFilters();
             } catch (e) {

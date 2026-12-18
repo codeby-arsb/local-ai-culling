@@ -5,6 +5,7 @@ import csv
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+import os
 import subprocess
 import sys
 import time
@@ -154,9 +155,12 @@ def verify_dashboard(repo_root: Path, output_dir: Path, log_path: Path) -> None:
         str(DASHBOARD_PORT),
     ]
     log_file = open(log_path, "w", encoding="utf-8", errors="replace")
+    # Keep the smoke run's taste library next to its output, not in the home folder.
+    env = {**os.environ, "CULLER_TASTE_DIR": str(output_dir / "taste_library")}
     proc = subprocess.Popen(
         cmd,
         cwd=str(repo_root),
+        env=env,
         stdout=log_file,
         stderr=subprocess.STDOUT,
     )

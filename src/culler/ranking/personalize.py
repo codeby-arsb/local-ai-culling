@@ -1,6 +1,6 @@
 import inspect
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -163,15 +163,32 @@ def _normalize_burst_series(
     )
 
 
+MIN_BACKGROUND_KEEPS = 20
+
+
+def has_enough_background(background: Optional[pd.DataFrame]) -> bool:
+    """True when earlier shoots hold at least MIN_BACKGROUND_KEEPS keeps and as many non-keeps."""
+    if background is None or background.empty or "is_keep" not in background.columns:
+        return False
+    keeps = int(background["is_keep"].astype(int).sum())
+    return keeps >= MIN_BACKGROUND_KEEPS and len(background) - keeps >= MIN_BACKGROUND_KEEPS
+
+
 def rank_photos(
     features_df: pd.DataFrame,
     picks: Iterable[str],
     burst_ids: Any = None,
     min_picks: int = 8,
+    background: Optional[pd.DataFrame] = None,
 ) -> Tuple[pd.DataFrame, List[str]]:
     """
     Trains a personalized logistic regression ranker from picked filenames and scores all photos.
     Excludes burst-mates of picks from training negatives (marking them in_pick_burst=True).
+
+    background: labelled photos from earlier shoots (FEATURE_NAMES + is_keep), e.g.
+    TasteLibrary.training_rows(). When it holds at least MIN_BACKGROUND_KEEPS keeps and
+    as many non-keeps, it is added to the training data and min_picks no longer
+    applies; with no picks at all, the ranking comes from earlier shoots alone.
 
     Returns (ranked_df, top_weights_plain) where ranked_df has columns:
       filename, score, rank (1 = highest scoring non-pick; NA for picks), in_pick_burst
@@ -198,7 +215,8 @@ def rank_photos(
             f"Picked filename(s) not found in dataset: {missing_picks}"
         )
 
-    if len(clean_picks) < min_picks:
+    use_background = has_enough_background(background)
+    if not use_background and len(clean_picks) < min_picks:
         raise ValueError(
             f"At least {min_picks} picks are required (received {len(clean_picks)})."
         )
@@ -211,16 +229,23 @@ def rank_photos(
     }
     in_pick_burst = (~is_pick) & burst_series.isin(pick_burst_ids).to_numpy()
 
-    train_mask = is_pick | ((~is_pick) & (~in_pick_burst))
-    n_negatives = int(np.sum((~is_pick) & (~in_pick_burst)))
+    X_all = _to_feature_matrix(df, FEATURE_NAMES)
+    if clean_picks:
+        train_mask = is_pick | ((~is_pick) & (~in_pick_burst))
+    else:
+        # Nothing picked in this shoot yet: its photos say nothing about taste.
+        train_mask = np.zeros(len(df), dtype=bool)
+    X_train = X_all[train_mask]
+    y_train = is_pick[train_mask].astype(int)
+    if use_background:
+        X_train = np.vstack([X_train, _to_feature_matrix(background, FEATURE_NAMES)])
+        y_train = np.concatenate([y_train, background["is_keep"].astype(int).to_numpy()])
+
+    n_negatives = int(np.sum(y_train == 0))
     if n_negatives < 20:
         raise ValueError(
             f"At least 20 non-burst-mate negative photos are required for training (got {n_negatives})."
         )
-
-    X_all = _to_feature_matrix(df, FEATURE_NAMES)
-    X_train = X_all[train_mask]
-    y_train = is_pick[train_mask].astype(int)
 
     model = fit_model(X_train, y_train, feature_names=FEATURE_NAMES, c=0.1, random_state=0)
     scores = model.score(X_all)

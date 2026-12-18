@@ -1,0 +1,256 @@
+"""
+The taste library: one local file that remembers the photographer's decisions from
+every shoot, so ranking can learn from earlier shoots instead of starting from zero.
+
+It stores, per photo: the shoot it belongs to, the filename, the burst label, the
+numbers ranking uses (culler.ranking.FEATURE_NAMES) and the photographer's latest
+decision. It never stores photos, previews or file paths.
+
+Location: $CULLER_TASTE_DIR, else ~/.local-ai-culling (file taste.db).
+"""
+
+import json
+import logging
+import os
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, Iterable, Iterator, List, Optional
+
+import pandas as pd
+
+from culler.ranking.personalize import FEATURE_NAMES
+
+logger = logging.getLogger(__name__)
+
+LIBRARY_FILENAME = "taste.db"
+
+# Decisions as the dashboard records them. A photo counts as a keep only with KEEP.
+KEEP = "KEEP"
+NOT_KEPT = "NOT_KEPT"  # set by importing a keeps folder: everything else in the shoot
+EXPLICIT_NO = {"REJECT"}  # counts as "not a keep" even while a shoot is unfinished
+IGNORED = {"SKIPPED"}
+
+SOURCE_DASHBOARD = "dashboard"
+SOURCE_IMPORT = "import"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS shoots (
+    shoot_id   TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    complete   INTEGER NOT NULL DEFAULT 0,
+    added_at   TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS photos (
+    shoot_id   TEXT NOT NULL REFERENCES shoots(shoot_id) ON DELETE CASCADE,
+    filename   TEXT NOT NULL,
+    burst      TEXT NOT NULL DEFAULT '',
+    features   TEXT NOT NULL,
+    decision   TEXT,
+    decided_at TEXT,
+    PRIMARY KEY (shoot_id, filename)
+);
+"""
+
+
+def default_library_dir() -> Path:
+    env = os.environ.get("CULLER_TASTE_DIR")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / ".local-ai-culling"
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _feature_json(row: pd.Series) -> str:
+    out: Dict[str, Optional[float]] = {}
+    for name in FEATURE_NAMES:
+        v = row.get(name)
+        if name == "has_face":
+            out[name] = 1.0 if v in (True, 1, 1.0, "true", "True", "1") else 0.0
+        elif v is None or pd.isna(v):
+            out[name] = None
+        else:
+            out[name] = float(v)
+    return json.dumps(out)
+
+
+@dataclass
+class ShootSummary:
+    shoot_id: str
+    name: str
+    source: str
+    complete: bool
+    photos: int
+    keeps: int
+    decided: int
+
+
+class TasteLibrary:
+    def __init__(self, directory: Optional[Path] = None):
+        self.directory = Path(directory) if directory else default_library_dir()
+        self.path = self.directory / LIBRARY_FILENAME
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.path)
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.executescript(_SCHEMA)
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    # --- writing -------------------------------------------------------------
+
+    def add_shoot(
+        self,
+        shoot_id: str,
+        name: str,
+        features_df: pd.DataFrame,
+        source: str = SOURCE_DASHBOARD,
+    ) -> int:
+        """
+        Registers a shoot and the features of every photo in it. Running it again
+        refreshes the features and keeps any decisions already recorded.
+        """
+        now = _now()
+        rows = [
+            (
+                shoot_id,
+                str(r["filename"]),
+                "" if pd.isna(r.get("duplicate_group_id")) else str(r.get("duplicate_group_id") or ""),
+                _feature_json(r),
+            )
+            for _, r in features_df.iterrows()
+        ]
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO shoots (shoot_id, name, source, added_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(shoot_id) DO UPDATE SET name = excluded.name,
+                       updated_at = excluded.updated_at""",
+                (shoot_id, name, source, now, now),
+            )
+            conn.executemany(
+                """INSERT INTO photos (shoot_id, filename, burst, features)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(shoot_id, filename) DO UPDATE SET
+                       burst = excluded.burst, features = excluded.features""",
+                rows,
+            )
+        return len(rows)
+
+    def record_decisions(self, shoot_id: str, decisions: Dict[str, str]) -> int:
+        """Stores the latest decision for each filename; unknown filenames are ignored."""
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.executemany(
+                """UPDATE photos SET decision = ?, decided_at = ?
+                   WHERE shoot_id = ? AND filename = ?""",
+                [(str(d).strip().upper(), now, shoot_id, fn) for fn, d in decisions.items()],
+            )
+            conn.execute("UPDATE shoots SET updated_at = ? WHERE shoot_id = ?", (now, shoot_id))
+            return cur.rowcount
+
+    def import_keeps(self, shoot_id: str, keep_filenames: Iterable[str]) -> int:
+        """
+        Marks a finished shoot: the given photos are keeps, every other photo is
+        NOT_KEPT. Returns how many keeps matched a photo of the shoot.
+        """
+        keeps = set(keep_filenames)
+        now = _now()
+        with self._connect() as conn:
+            names = [r[0] for r in conn.execute(
+                "SELECT filename FROM photos WHERE shoot_id = ?", (shoot_id,)
+            )]
+            conn.executemany(
+                "UPDATE photos SET decision = ?, decided_at = ? WHERE shoot_id = ? AND filename = ?",
+                [(KEEP if fn in keeps else NOT_KEPT, now, shoot_id, fn) for fn in names],
+            )
+            conn.execute(
+                "UPDATE shoots SET complete = 1, source = ?, updated_at = ? WHERE shoot_id = ?",
+                (SOURCE_IMPORT, now, shoot_id),
+            )
+        return sum(1 for fn in names if fn in keeps)
+
+    def forget_shoot(self, shoot_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM shoots WHERE shoot_id = ?", (shoot_id,))
+            return cur.rowcount > 0
+
+    # --- reading -------------------------------------------------------------
+
+    def shoots(self) -> List[ShootSummary]:
+        if not self.path.exists():
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT s.shoot_id, s.name, s.source, s.complete, COUNT(p.filename),
+                          SUM(p.decision = 'KEEP'), SUM(p.decision IS NOT NULL)
+                   FROM shoots s LEFT JOIN photos p ON p.shoot_id = s.shoot_id
+                   GROUP BY s.shoot_id ORDER BY s.added_at"""
+            ).fetchall()
+        return [
+            ShootSummary(sid, name, src, bool(done), int(n or 0), int(k or 0), int(d or 0))
+            for sid, name, src, done, n, k, d in rows
+        ]
+
+    def training_rows(self, exclude_shoot: Optional[str] = None) -> pd.DataFrame:
+        """
+        Labelled photos from earlier shoots: columns FEATURE_NAMES + is_keep + shoot_id.
+
+        A finished shoot (imported from a keeps folder, or every photo decided in the
+        dashboard) contributes every photo: keeps as 1, everything else as 0. An
+        unfinished shoot contributes only its explicit KEEP (1) and REJECT (0)
+        decisions, because its undecided photos may still contain keepers.
+        """
+        columns = [*FEATURE_NAMES, "is_keep", "shoot_id"]
+        if not self.path.exists():
+            return pd.DataFrame(columns=columns)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT p.shoot_id, p.features, p.decision,
+                          s.complete OR NOT EXISTS (
+                              SELECT 1 FROM photos q WHERE q.shoot_id = p.shoot_id
+                              AND (q.decision IS NULL OR q.decision = 'SKIPPED'))
+                   FROM photos p JOIN shoots s ON s.shoot_id = p.shoot_id
+                   WHERE p.shoot_id != ?""",
+                (exclude_shoot or "",),
+            ).fetchall()
+        records = []
+        for shoot_id, features, decision, finished in rows:
+            if decision in IGNORED:
+                continue
+            if decision == KEEP:
+                label = 1
+            elif finished or decision in EXPLICIT_NO:
+                label = 0
+            else:
+                continue
+            rec = json.loads(features)
+            rec["is_keep"] = label
+            rec["shoot_id"] = shoot_id
+            records.append(rec)
+        return pd.DataFrame(records, columns=columns)
+
+
+def match_keeps(filenames: Iterable[str], keeps_dir: Path) -> List[str]:
+    """
+    Filenames whose name without extension matches a file in keeps_dir (any
+    subfolder, case-insensitive), so a JPEG export of a RAW keep still matches.
+    """
+    keep_stems = {
+        p.stem.lower()
+        for p in Path(keeps_dir).rglob("*")
+        if p.is_file() and not p.name.startswith(".")
+    }
+    return [fn for fn in filenames if Path(str(fn)).stem.lower() in keep_stems]

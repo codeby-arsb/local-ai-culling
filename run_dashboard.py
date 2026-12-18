@@ -7,6 +7,7 @@ if src_path not in sys.path:
     sys.path.insert(0, src_path)
 
 from culler.dashboard.feedback_server import run_server  # noqa: E402
+from culler.engine.config import AppConfig  # noqa: E402
 import argparse  # noqa: E402
 
 
@@ -50,5 +51,6 @@ if __name__ == "__main__":
         )
         sys.exit(1)
 
+    AppConfig.load(str(Path(__file__).resolve().parent / "config.yml"))
     print("Starting Feedback Dashboard...")
     run_server(output_dir=output_dir, port=args.port)

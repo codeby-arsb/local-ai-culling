@@ -145,9 +145,10 @@ class TestDashboard(unittest.TestCase):
                 # 0 picks -> 400
                 r0 = client.post("/api/rank")
                 self.assertEqual(r0.status_code, 400)
-                self.assertEqual(
-                    r0.json()["message"],
-                    "Mark at least 8 photos as KEEP first; you have 0.",
+                self.assertTrue(
+                    r0.json()["message"].startswith(
+                        "Mark at least 8 photos as KEEP first; you have 0."
+                    )
                 )
 
                 # Post 7 KEEP decisions -> 400 with count 7
@@ -164,9 +165,10 @@ class TestDashboard(unittest.TestCase):
 
                 r7 = client.post("/api/rank")
                 self.assertEqual(r7.status_code, 400)
-                self.assertEqual(
-                    r7.json()["message"],
-                    "Mark at least 8 photos as KEEP first; you have 7.",
+                self.assertTrue(
+                    r7.json()["message"].startswith(
+                        "Mark at least 8 photos as KEEP first; you have 7."
+                    )
                 )
 
                 # Post 8th KEEP and one decided REVIEW/SKIPPED, plus snapshot files before /api/rank
@@ -244,9 +246,10 @@ class TestDashboard(unittest.TestCase):
                 )
                 r_changed = client.post("/api/rank")
                 self.assertEqual(r_changed.status_code, 400)
-                self.assertEqual(
-                    r_changed.json()["message"],
-                    "Mark at least 8 photos as KEEP first; you have 7.",
+                self.assertTrue(
+                    r_changed.json()["message"].startswith(
+                        "Mark at least 8 photos as KEEP first; you have 7."
+                    )
                 )
                 self.assertTrue(feedback_csv.exists())
                 # Ensure json serialization valid

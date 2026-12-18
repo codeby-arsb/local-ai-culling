@@ -21,3 +21,9 @@ expression:
 export:
   mode: hardlink
   prefix_rank: false
+
+# Taste library: remembers your dashboard decisions from every shoot (photo names,
+# face numbers and decisions only, no photos) in ~/.local-ai-culling/taste.db, so
+# "Rank by my picks" can learn from earlier shoots. Set to false to switch it off.
+taste:
+  enabled: true

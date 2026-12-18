@@ -57,6 +57,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "mode": "hardlink",
         "prefix_rank": False,
     },
+    "taste": {
+        # Remember dashboard decisions across shoots in ~/.local-ai-culling/taste.db
+        "enabled": True,
+    },
 }
 
 

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Taste library** (`culler.taste`): dashboard decisions from every shoot are kept in `~/.local-ai-culling/taste.db` (filenames, seven face numbers and decisions; no photos or paths) and "Rank by my picks" trains on earlier shoots as well as this one's picks. With at least 20 earlier keeps it ranks before any pick. `python -m culler.taste import/list/forget` adds already-culled shoots from a keeps folder. Switch off with `taste.enabled: false`.
 - **Parallel analysis**: photos are analysed in several worker processes (all CPU cores but one, at most 8; `--workers N` to choose). Each photo's original is decoded once and shared by the preview and face steps instead of twice. Classification results are unchanged.
 - **`--open`**: `main.py` can open the review dashboard in the browser when the analysis finishes.
 - **Grid thumbnails**: small 480-pixel thumbnails next to each preview keep the dashboard grid fast on large shoots.
