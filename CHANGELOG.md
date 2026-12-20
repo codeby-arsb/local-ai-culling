@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Cull by moment** (`/cull`, `culler.cull`): shows each burst as one moment with face close-ups lined up, and keeps a frame with one key press. Includes undo, synchronised full-size zoom (using the JPEG stored in RAW files), saving that survives a stopped server, and a timer for comparing with your usual way. It shows no AI hints: on 258 one-keep bursts they were about as good as a coin flip.
+- **Suggest my set**: after culling, say about how many photos you would use and get a varied suggestion (one per burst first, then photos that look different), then swap photos within groups of look-alikes. The set can be copied to `FINAL/` or given stars on its own. Every swap is saved in the output folder so the ranking can learn from it later. On six shoots it covered 194 of 519 kept moments, against 154 for the best scores alone.
+- The aesthetic model's description of each photo is saved (about 1.5 KB per photo) and used to find look-alikes.
 - **Star ratings**: keepers can be copied to `KEEP/` with 1–5 stars, or rated in place through `.xmp` files next to RAW originals. Originals and other apps' `.xmp` files are never changed.
 - Photo metadata now includes the capture time.
 - The dashboard refuses requests addressed to any other host name than `localhost` or `127.0.0.1`.
@@ -20,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
 
 ### Fixed
+- Culling times of an earlier shoot no longer count towards a new shoot analysed into the same output folder.
 - Re-running on the same output folder no longer empties `KEEP/`.
 - Switching the dashboard to a new shoot in the same output folder now archives the previous shoot's decisions. Before, they stayed active: photos with the same filenames were hidden as already reviewed, and old picks fed "Rank by my picks".
 - Photos on another drive or on exFAT/FAT32 no longer stop the run at the export step: the folders are skipped with a warning and the results and dashboard still work.

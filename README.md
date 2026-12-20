@@ -44,9 +44,17 @@ Open `http://localhost:8000/cull` after analysing a shoot. Each screen is one mo
 | `←` `→` | Look around without deciding |
 | `F` | Finish |
 
-When you finish, you can copy your keepers to a folder or pass them on as star ratings (XMP). RAW files get a small `.xmp` file next to them. An `.xmp` file from another app is never overwritten, and original photos are never changed.
+When you finish, you can copy your keepers (or only [your set](#suggest-my-set)) to a folder or pass them on as star ratings (XMP). RAW files get a small `.xmp` file next to them. An `.xmp` file from another app is never overwritten, and original photos are never changed.
 
-**Why it shows no AI suggestions.** We checked whether the analysis could point at the right frame within a burst. In 258 bursts where the photographer kept exactly one frame, the frame with the more open eyes was the keeper 51% of the time against its neighbours, the sharper face 50%, and the bigger smile 59%. Chance is 50%. A hint that wrong would slow you down, so the page just makes the frames easy to compare.
+### Suggest my set
+
+On a good shoot you may like far more photos than you would ever use. On the finish screen, say about how many you need and the tool suggests that many from the photos you kept. It takes one photo per burst before any second one and avoids photos that look alike. You then go through groups of look-alikes with the suggestion marked: `Enter` accepts it, a number key uses another photo instead. Photos you don't use stay in your keepers.
+
+It is a starting point, not a verdict. On six shoots (3,875 photos), when it picked as many photos as the photographer had kept, it covered 194 of the 519 moments they kept something from. Taking the best-scored photos covered 154. Almost all of the gain comes from the one-per-burst rule.
+
+### Why culling shows no AI suggestions
+
+We checked whether the analysis could point at the right frame within a burst. In 258 bursts where the photographer kept exactly one frame, the frame with the more open eyes was the keeper 51% of the time against its neighbours, the sharper face 50%, and the bigger smile 59%. Chance is 50%. A hint that wrong would slow you down, so the page just makes the frames easy to compare.
 
 **Is it faster?** We don't know yet. On six shoots it turns 3,875 photos into 2,578 moments, but nobody has timed it against their usual way. The start page has a "Compare with your usual way" option that measures this, and results are welcome as an issue.
 
@@ -158,6 +166,7 @@ output/
 ├── REVIEW/              hardlinks to photos for you to go through
 ├── REJECT/              hardlinks to photos with a clear defect
 ├── KEEP/                your keepers, when you use "Copy keepers to a folder"
+├── FINAL/               only your set, when you copy that
 ├── final_export.csv     one row per photo: decision, reason, burst, face info
 ├── session.json
 └── .internal/           previews and per-photo metadata used by the dashboard

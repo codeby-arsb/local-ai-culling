@@ -4,19 +4,24 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict, List, Literal
 
+import numpy as np
 import rawpy
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from PIL import Image
 from pydantic import BaseModel, Field
 
+from culler.ai.aesthetic import load_vectors
+from culler.cull import final_set as fin
 from culler.cull import moments as mo
 from culler.cull.ratings import copy_keepers, rate_originals
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 KEEPERS_FOLDER = "KEEP"
+SET_FOLDER = "FINAL"
 
 
 class Decision(BaseModel):
@@ -26,6 +31,18 @@ class Decision(BaseModel):
 
 class Finish(BaseModel):
     stars: int = Field(ge=1, le=5)
+    which: Literal["liked", "set"] = "liked"
+
+
+class Target(BaseModel):
+    target: int = Field(ge=1)
+
+
+class SetChoice(BaseModel):
+    frames: List[str]  # the group's photos, so a stale page cannot change another group
+    chosen: List[str]
+    reviewed: bool = True
+    active_ms: float = Field(default=0.0, ge=0, le=3_600_000)
 
 
 def _server():
@@ -109,20 +126,143 @@ def full_size(filename: str):
     return _server().serve_image(filename, mode="preview")
 
 
-def _keepers_and_others():
+# --- the final set -----------------------------------------------------------------
+
+
+def _liked_frames() -> List[Dict[str, Any]]:
+    """Every liked photo in capture order, with its burst number."""
+    output_dir = _output_dir()
+    moments = mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir))
+    return [
+        {**frame, "burst": str(i)}
+        for i, moment in enumerate(moments) for frame in moment["frames"]
+        if frame["decision"] == mo.KEEP
+    ]
+
+
+def _photo_vectors(names: List[str]):
+    """(vectors, whether they come from the optional model); plain tiny thumbnails otherwise."""
+    server, output_dir = _server(), _output_dir()
+    previews = [server._find_preview_file(output_dir, n) for n in names]
+    saved = load_vectors(output_dir / ".internal")
+    if all(p is not None and p.name in saved for p in previews):
+        return np.stack([saved[p.name] for p in previews]), True
+    tiny = []
+    for path in previews:
+        try:
+            with Image.open(path) as img:
+                img.draft("RGB", (64, 64))
+                tiny.append(np.asarray(img.convert("RGB").resize((8, 8)), dtype=np.float32).ravel())
+        except (OSError, AttributeError):
+            tiny.append(np.zeros(192, dtype=np.float32))
+    return np.stack(tiny), False
+
+
+def _set_payload() -> Dict[str, Any]:
+    liked = _liked_frames()
+    by_name = {f["filename"]: f for f in liked}
+    state = fin.load_set(_output_dir(), list(by_name))
+    if state is None:
+        return {"liked": len(liked), "set": None}
+    grouped = {n for g in state["groups"] for n in g["frames"]}
+    return {
+        "liked": len(liked),
+        "set": {
+            "target": state["target"],
+            "new_keepers": len(set(by_name) - grouped),
+            "groups": [
+                {
+                    "reviewed": bool(g["reviewed"]),
+                    "frames": [
+                        {**by_name[n], "decision": mo.KEEP if n in g["chosen"] else mo.REJECT,
+                         "suggested": n in g["suggested"]}
+                        for n in g["frames"]
+                    ],
+                }
+                for g in state["groups"]
+            ],
+        },
+    }
+
+
+@router.get("/api/cull/set")
+def get_set():
+    return _set_payload()
+
+
+@router.post("/api/cull/set/suggest")
+def suggest_set(body: Target):
+    """Suggests a varied set of about `target` liked photos; replaces an earlier set."""
+    liked = _liked_frames()
+    if not liked:
+        return _error("No keepers yet.", 400)
+    names = [f["filename"] for f in liked]
+    bursts = [f["burst"] for f in liked]
+    vectors, from_model = _photo_vectors(names)
+    scores = _server().scores_from_earlier_shoots(_output_dir())
+    target = min(body.target, len(names))
+    suggested = fin.suggest(
+        names, bursts, [scores.get(n, np.nan) for n in names], vectors if from_model else None, target
+    )
+    groups = fin.group_lookalikes(names, bursts, vectors, suggested)
+    picked = set(suggested)
+    fin.save_set(_output_dir(), {
+        "target": target,
+        "groups": [
+            {
+                "frames": g,
+                "suggested": [n for n in g if n in picked],
+                "chosen": [n for n in g if n in picked],
+                "reviewed": False,
+            }
+            for g in groups
+        ],
+    })
+    return _set_payload()
+
+
+@router.post("/api/cull/set/choose")
+def choose(body: SetChoice):
+    """Saves which photos of one look-alike group are in the set."""
+    output_dir = _output_dir()
+    state = fin.load_set(output_dir, [f["filename"] for f in _liked_frames()])
+    group = next((g for g in (state or {"groups": []})["groups"] if g["frames"] == body.frames), None)
+    if group is None or not set(body.chosen) <= set(body.frames):
+        return _error("Your keepers changed in the meantime. Reload the page.", 409)
+    group["chosen"] = [n for n in group["frames"] if n in set(body.chosen)]
+    group["reviewed"] = body.reviewed
+    fin.save_set(output_dir, state)
+    fin.log_choice(output_dir, {
+        "at": datetime.now().isoformat(timespec="seconds"),
+        "frames": group["frames"],
+        "suggested": group["suggested"],
+        "chosen": group["chosen"],
+        "reviewed": body.reviewed,
+        "active_ms": round(body.active_ms),
+    })
+    return {"saved": True}
+
+
+# --- handing over ------------------------------------------------------------------
+
+
+def _keepers_and_others(which: str):
     output_dir = _output_dir()
     decisions = _server()._latest_feedback_decisions(output_dir)
+    wanted = {fn for fn, d in decisions.items() if d == mo.KEEP}
+    if which == "set":
+        wanted = set(fin.chosen_names(fin.load_set(output_dir, list(wanted))))
     keepers: Dict[str, Path] = {}
     others: Dict[str, Path] = {}
     for fn, row in mo.known_photos(output_dir).items():
         if row.get("Source Path"):
-            (keepers if decisions.get(fn) == mo.KEEP else others)[fn] = Path(row["Source Path"])
+            (keepers if fn in wanted else others)[fn] = Path(row["Source Path"])
     return keepers, others
 
 
 @router.post("/api/cull/rate-originals")
 def rate(body: Finish):
-    keepers, others = _keepers_and_others()
+    keepers, others = _keepers_and_others(body.which)
     if not keepers:
         return _error("No keepers yet.", 400)
     try:
@@ -133,10 +273,10 @@ def rate(body: Finish):
 
 @router.post("/api/cull/copy-keepers")
 def copy(body: Finish):
-    keepers, _ = _keepers_and_others()
+    keepers, _ = _keepers_and_others(body.which)
     if not keepers:
         return _error("No keepers yet.", 400)
-    folder = _output_dir() / KEEPERS_FOLDER
+    folder = _output_dir() / (SET_FOLDER if body.which == "set" else KEEPERS_FOLDER)
     try:
         return {**copy_keepers(keepers, folder, body.stars), "folder": str(folder.resolve())}
     except OSError as e:

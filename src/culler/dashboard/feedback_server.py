@@ -14,11 +14,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 import uvicorn
 
+from culler.cull.final_set import CHOICES_FILENAME, SET_FILENAME
+from culler.cull.moments import TIMING_FILENAME
 from culler.dashboard.cull_api import router as cull_router
 from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
 from culler.engine.config import AppConfig
-from culler.ranking.personalize import has_enough_background, rank_photos
+from culler.ranking.personalize import AESTHETIC_FEATURE, has_enough_background, rank_photos
 from culler.taste.library import SOURCE_DASHBOARD, UNDONE, TasteLibrary
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,8 @@ class FeedbackRecord(BaseModel):
 
 
 _OUTPUT_DIR = None
+# Culling-page files that belong to one shoot and are set aside when the folder gets a new one.
+SHOOT_FILES = (TIMING_FILENAME, SET_FILENAME, CHOICES_FILENAME)
 _SHOOT_ID = None  # this output folder's dataset_id in the taste library, once registered
 
 
@@ -80,6 +84,24 @@ def sync_taste_library(output_dir: Path) -> None:
         logger.info(f"Taste library: {library.path} ({len(library.shoots())} shoots)")
     except Exception as e:
         logger.warning(f"Taste library not updated for this shoot: {e}")
+
+
+def scores_from_earlier_shoots(output_dir: Path) -> Dict[str, float]:
+    """
+    {filename: how much it resembles keepers from earlier shoots}. Falls back to the
+    aesthetic score, and to nothing when there is neither.
+    """
+    try:
+        features_df = load_pipeline_features(output_dir)
+        library = _taste_library()
+        background = library.training_rows(exclude_shoot=_SHOOT_ID) if library else None
+        if has_enough_background(background):
+            ranked, _ = rank_photos(features_df, picks=[], background=background)
+            return dict(zip(ranked["filename"], ranked["score"].astype(float)))
+        return dict(zip(features_df["filename"].astype(str), features_df[AESTHETIC_FEATURE].astype(float)))
+    except Exception as e:
+        logger.warning(f"No scores for the suggestion: {e}")
+        return {}
 
 
 def get_severity(ai: str, human: str) -> str:
@@ -622,6 +644,11 @@ def manage_session(output_dir: Path):
                 archive_name = f"feedback_summary_{dataset_name}_{timestamp}.csv"
                 summary_csv.rename(internal_dir / archive_name)
                 logger.info(f"Archived summary to {archive_name}")
+
+            for name in SHOOT_FILES:
+                path = internal_dir / name
+                if path.exists():
+                    path.rename(path.with_stem(f"{path.stem}_{dataset_name}_{timestamp}"))
         except Exception as e:
             logger.error(f"Failed during session archiving: {e}")
 

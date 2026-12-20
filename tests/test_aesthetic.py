@@ -46,19 +46,30 @@ def test_setting_decides_when_it_runs(monkeypatch):
 def test_scores_are_reused_and_new_photos_added(tmp_path, monkeypatch):
     monkeypatch.setattr(aesthetic, "is_enabled", lambda: True)
     calls = []
-    monkeypatch.setattr(aesthetic, "score_images", lambda paths: calls.append(len(paths)) or [5.0] * len(paths))
+
+    def score(paths, vectors):
+        calls.append(len(paths))
+        vectors.update({p: np.ones(4, dtype=np.float16) for p in paths})
+        return [5.0] * len(paths)
+
+    monkeypatch.setattr(aesthetic, "score_images", score)
     records = _records(tmp_path, 3)
     assert aesthetic.score_records(records, tmp_path) == 3
     assert [r.aesthetic_score for r in records] == [5.0] * 3
     assert aesthetic.score_records(_records(tmp_path, 3), tmp_path) == 3
     assert aesthetic.score_records(_records(tmp_path, 4), tmp_path) == 4
     assert calls == [3, 1]
+    assert set(aesthetic.load_vectors(tmp_path)) == {f"p{i}.jpg.abc.jpg" for i in range(4)}
+    # Scores saved before vectors existed are completed on the next run.
+    (tmp_path / aesthetic.VECTORS_FILENAME).unlink()
+    aesthetic.score_records(_records(tmp_path, 4), tmp_path)
+    assert calls == [3, 1, 4]
 
 
 def test_a_failure_never_stops_the_analysis(tmp_path, monkeypatch):
     monkeypatch.setattr(aesthetic, "is_enabled", lambda: True)
 
-    def offline(paths):
+    def offline(paths, vectors):
         raise OSError("no network")
 
     monkeypatch.setattr(aesthetic, "score_images", offline)
@@ -82,7 +93,7 @@ def test_add_to_an_earlier_output_and_load_it(tmp_path, monkeypatch):
     pd.DataFrame(rows).to_csv(tmp_path / "final_export.csv", index=False)
     assert load_pipeline_features(tmp_path)[AESTHETIC_FEATURE].isna().all()
 
-    monkeypatch.setattr(aesthetic, "score_images", lambda paths: [4.0, 5.0, 6.0])
+    monkeypatch.setattr(aesthetic, "score_images", lambda paths, vectors: [4.0, 5.0, 6.0])
     assert aesthetic.add_to_output(tmp_path) == (3, 3)
     df = load_pipeline_features(tmp_path)
     assert df[AESTHETIC_FEATURE].tolist() == pytest.approx([-1.0, 0.0, 1.0])

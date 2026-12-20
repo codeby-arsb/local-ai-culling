@@ -46,6 +46,7 @@
   .frame.kept .photo { border-color: var(--keep); }
   .frame.kept .num { background: var(--keep); color: #10240f; }
   .frame.kept .num::after { content: " keep"; font-weight: 600; font-size: 13px; }
+  .in-set .frame.kept .num::after { content: " use"; }
   .frame.out .photo img, .frame.out .faces { opacity: .38; }
   .faces { display: flex; gap: 5px; justify-content: center; flex: none; }
   .face { background-color: #111; background-repeat: no-repeat; border-radius: 4px; flex: none; }
@@ -56,6 +57,20 @@
   #foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #2c2c2c; flex-wrap: wrap; }
   #foot button { display: inline-flex; gap: 8px; align-items: center; }
   #status { flex: 1; min-width: 140px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  #set { flex: 1; overflow: auto; padding: 18px 20px 40px; }
+  #set header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 14px; }
+  #set h1 { margin: 0; font-size: 20px; }
+  #set header .space { flex: 1; }
+  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .tile { position: relative; padding: 0; border: 0; background: none; border-radius: 4px; overflow: hidden; aspect-ratio: 3 / 2; }
+  .tile img { width: 100%; height: 100%; object-fit: contain; display: block; background: #141414; }
+  .tile:hover:not(:disabled) { background: none; }
+  .tile:hover img { filter: brightness(1.12); }
+  .tile span { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.75); border-radius: 4px; padding: 3px 7px; font-size: 12px; }
+  .wall.unused { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .wall.unused img { opacity: .6; }
+  input[type=number] { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 84px; }
 
   .sheet { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 6vh 20px 40px; }
   .sheet > div { width: 100%; max-width: 620px; }
@@ -133,12 +148,28 @@
   <div class="figures" id="figures"></div>
   <div class="row"><button id="back">Back to culling</button> <button id="to-undecided" hidden></button></div>
 
-  <h2>Use your keepers in another app</h2>
+  <div id="narrow">
+    <h2>Too many to use? Narrow them down</h2>
+    <p>Say about how many you would really use. You get a varied suggestion, then swap any photo you disagree with. Everything you kept stays kept.</p>
+    <form class="row" id="suggest-form">
+      <label for="target">About how many?</label>
+      <input id="target" type="number" min="1" step="1" required>
+      <button id="suggest" class="primary">Suggest my set</button>
+      <button id="open-set" type="button" hidden></button>
+    </form>
+    <p id="suggest-result" class="result" role="status"></p>
+  </div>
+
+  <h2>Use your photos in another app</h2>
+  <div class="row" id="which-row" hidden>
+    <label for="which">Which photos</label>
+    <select id="which"><option value="set"></option><option value="liked"></option></select>
+  </div>
   <div class="row">
-    <label for="stars">Give keepers</label>
+    <label for="stars">Give them</label>
     <select id="stars"><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select>
   </div>
-  <div class="row"><button id="copy">Copy keepers to a folder</button></div>
+  <div class="row"><button id="copy">Copy to a folder</button></div>
   <p class="muted">Makes starred copies in the shoot's output folder. DNG and PNG files are copied too, but can't be given stars yet.</p>
   <p id="copy-result" class="result" role="status"></p>
   <div id="raw-block">
@@ -148,13 +179,26 @@
   </div>
 </div></main>
 
+<main id="set" hidden>
+  <header>
+    <h1 id="set-title"></h1><span id="set-sub" class="muted"></span>
+    <span class="space"></span>
+    <button id="check" class="primary"></button>
+    <button id="set-done">Copy, rate or change the number</button>
+  </header>
+  <div class="wall" id="chosen"></div>
+  <h2 id="unused-title"></h2>
+  <div class="wall unused" id="unused"></div>
+</main>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const img = (name, mode) => `/api/images/${encodeURIComponent(name)}?mode=${mode}`;
 const full = (name) => `/api/cull/full/${encodeURIComponent(name)}`;
 const count = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-let moments = [], all = [], at = 0, marks = new Set(), history = [];
+let moments = [], all = [], cullList = [], at = 0, marks = new Set(), history = [];
+let mode = 'cull', theSet = null;  // mode 'set': moments are groups of look-alikes
 let shoot = '', activeSeconds = 0, zoom = false, pointer = { x: .5, y: .5 };
 
 // ---- Time spent deciding. Pauses count for at most 30 seconds. ----
@@ -165,13 +209,15 @@ const takeTime = () => { tick(); const ms = spent; spent = 0; return ms; };
 
 // ---- Saving: in order, in the background, retried until it works. ----
 const queue = []; let sending = false;
-function save(decisions, ms) { queue.push({ decisions, active_ms: Math.min(ms, 3600000) }); send(); }
+function save(decisions, ms) { push('/api/cull/decide', { decisions, active_ms: Math.min(ms, 3600000) }); }
+function push(url, body) { queue.push({ url, body }); send(); }
 async function send() {
   if (sending) return;
   sending = true;
   while (queue.length) {
     try {
-      const r = await fetch('/api/cull/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(queue[0]) });
+      const r = await fetch(queue[0].url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(queue[0].body) });
+      if (r.status === 409) { queue.length = 0; problem((await r.json()).message); break; }
       if (!r.ok) throw new Error();
       queue.shift(); problem('');
     } catch {
@@ -185,9 +231,13 @@ function problem(text) { $('problem').hidden = !text; $('problem').textContent =
 window.addEventListener('beforeunload', (e) => { if (queue.length) e.preventDefault(); });
 
 // ---- Screens ----
-const visible = (name) => { for (const id of ['start', 'cull', 'done']) $(id).hidden = id !== name; };
+const visible = (name) => { for (const id of ['start', 'cull', 'done', 'set']) $(id).hidden = id !== name; };
 const onScreen = (id) => !$(id).hidden;
-const decided = (m) => m.frames.every(f => f.decision);
+const decided = (m) => mode === 'set' ? m.reviewed : m.frames.every(f => f.decision);
+function enter(newMode, list) {
+  if (mode !== newMode) { history = []; spent = 0; $('status').textContent = ''; }
+  mode = newMode; moments = list; document.body.classList.toggle('in-set', mode === 'set');
+}
 const photosIn = (list) => list.reduce((n, m) => n + m.frames.length, 0);
 
 async function load() {
@@ -201,7 +251,7 @@ async function load() {
     $('start-sub').textContent = e.message || 'Is the tool still running in the terminal?';
     return;
   }
-  all = data.moments; moments = all; shoot = data.shoot; activeSeconds = data.active_seconds;
+  all = data.moments; cullList = moments = all; shoot = data.shoot; activeSeconds = data.active_seconds;
   document.title = `${shoot} · Cull by moment`;
   $('start-title').textContent = shoot;
   $('start-sub').textContent = `${count(photosIn(all), 'photo')} in ${count(all.length, 'moment')}`;
@@ -225,7 +275,8 @@ function splitPoint() {
 }
 $('go').onclick = () => {
   const part = document.querySelector('[name=part]:checked').value;
-  moments = part === '2' ? all.slice(splitPoint()) : all;
+  cullList = part === '2' ? all.slice(splitPoint()) : all;
+  enter('cull', cullList);
   if (!moments.length) return;
   const first = moments.findIndex(m => !decided(m));
   $('go').textContent = 'Carry on culling';
@@ -282,8 +333,8 @@ function draw() {
 
   const left = moments.filter(x => !decided(x)).length;
   $('where').innerHTML = '';
-  $('where').append(Object.assign(document.createElement('b'), { textContent: `Moment ${(at + 1).toLocaleString()}` }), ` of ${moments.length.toLocaleString()}`);
-  $('names').textContent = many ? `${m.frames.length} frames` : m.frames[0].filename;
+  $('where').append(Object.assign(document.createElement('b'), { textContent: `${mode === 'set' ? 'Look-alikes' : 'Moment'} ${(at + 1).toLocaleString()}` }), ` of ${moments.length.toLocaleString()}`);
+  $('names').textContent = mode === 'set' ? `${setSize()} in your set, aiming for about ${theSet.target}` : many ? `${m.frames.length} frames` : m.frames[0].filename;
   $('fill').style.width = `${100 * (moments.length - left) / moments.length}%`;
 }
 function frame(f, n, face) {
@@ -323,14 +374,15 @@ function refresh() {
     el.classList.toggle('out', !kept && decided(m));
     el.setAttribute('aria-pressed', kept);
   }
-  const pending = marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
+  const pending = mode === 'set' || marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
   $('marked').hidden = !pending;
-  $('marked').textContent = `Keep ${marks.size} marked (Enter)`;
+  $('marked').textContent = mode === 'set' ? (marks.size ? `Use ${marks.size === 1 ? 'this one' : `these ${marks.size}`} (Enter)` : 'Use none (Enter)') : `Keep ${marks.size} marked (Enter)`;
   document.querySelector('[data-do=undo]').disabled = !history.length;
   document.querySelector('[data-do=prev]').disabled = at === 0;
   document.querySelector('[data-do=next]').disabled = at === moments.length - 1;
-  document.querySelector('[data-do=all]').lastChild.textContent = m.frames.length > 1 ? ' Keep all' : ' Keep';
-  document.querySelector('[data-do=none]').lastChild.textContent = m.frames.length > 1 ? ' Keep none' : ' Set aside';
+  document.querySelector('[data-do=all]').lastChild.textContent = mode === 'set' ? ' Use all' : m.frames.length > 1 ? ' Keep all' : ' Keep';
+  document.querySelector('[data-do=none]').lastChild.textContent = mode === 'set' ? ' Use none' : m.frames.length > 1 ? ' Keep none' : ' Set aside';
+  $('finish').textContent = mode === 'set' ? 'See the set' : 'Finish';
 }
 
 // ---- Zoom: every frame centred on its largest face, moving together ----
@@ -376,11 +428,11 @@ function keepFrame(n) { if (n < moments[at].frames.length) { marks = moments[at]
 function mark(n) { if (n < moments[at].frames.length) { marks.has(n) ? marks.delete(n) : marks.add(n); refresh(); } }
 function decide() {
   const m = moments[at], decisions = {};
-  history.push({ m, before: m.frames.map(f => f.decision) });
+  history.push({ m, before: m.frames.map(f => f.decision), reviewed: m.reviewed });
   m.frames.forEach((f, n) => { f.decision = marks.has(n) ? 'KEEP' : 'REJECT'; decisions[f.filename] = f.decision; });
-  save(decisions, takeTime());
+  if (mode === 'set') { m.reviewed = true; saveGroup(m); } else save(decisions, takeTime());
   const kept = m.frames.filter(f => f.decision === 'KEEP').map(f => f.filename);
-  $('status').textContent = kept.length ? `Kept ${kept.length > 2 ? count(kept.length, 'frame') : kept.join(' and ')}` : `Kept none of ${count(m.frames.length, 'frame')}`;
+  $('status').textContent = mode === 'set' ? `Using ${kept.length ? kept.join(', ') : 'none of those'}` : kept.length ? `Kept ${kept.length > 2 ? count(kept.length, 'frame') : kept.join(' and ')}` : `Kept none of ${count(m.frames.length, 'frame')}`;
   let next = moments.findIndex((x, i) => i > at && !decided(x));
   if (next < 0) next = moments.findIndex(x => !decided(x));
   next < 0 ? finish() : open(next);
@@ -390,7 +442,7 @@ function undo() {
   if (!last) return;
   const decisions = {};
   last.m.frames.forEach((f, n) => { f.decision = last.before[n]; decisions[f.filename] = f.decision || 'UNDONE'; });
-  save(decisions, takeTime());
+  if (mode === 'set') { last.m.reviewed = last.reviewed; saveGroup(last.m); } else save(decisions, takeTime());
   open(Math.max(0, moments.indexOf(last.m)));
   $('status').textContent = 'Undone';
 }
@@ -407,6 +459,11 @@ $('foot').onclick = (e) => { const b = e.target.closest('[data-do]'); if (b) { a
 // ---- Finish ----
 function finish() {
   if (onScreen('cull')) tick();
+  if (mode === 'set') { showSet(); return; }
+  showDone();
+}
+function showDone() {
+  enter('cull', cullList);
   visible('done');
   const frames = moments.flatMap(m => m.frames), kept = frames.filter(f => f.decision === 'KEEP').length;
   const left = moments.filter(m => !decided(m)), seen = all.flatMap(m => m.frames).filter(f => f.decision).length;
@@ -416,6 +473,7 @@ function finish() {
   $('raw-block').hidden = !frames.some(f => /\.(arw|cr2|cr3|nef|raf|rw2|orf)$/i.test(f.filename));
   $('copy').disabled = $('rate').disabled = !all.some(m => m.frames.some(f => f.decision === 'KEEP'));
   $('figures').replaceChildren();
+  prepareSet(all.flatMap(m => m.frames).filter(f => f.decision === 'KEEP').length);
   const figure = (value, label) => { const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: value }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('figures').append(d); };
   figure(kept.toLocaleString(), 'kept');
   figure(frames.filter(f => f.decision === 'REJECT').length.toLocaleString(), 'set aside');
@@ -425,10 +483,68 @@ function finish() {
     figure((seen / s * 60).toFixed(0), 'photos per minute');
   }).catch(() => {});
 }
+// ---- The final set: look-alikes side by side, one suggestion marked ----
+const setFrames = () => theSet.groups.flatMap(g => g.frames);
+const setSize = () => setFrames().filter(f => f.decision === 'KEEP').length;
+function saveGroup(g) {
+  push('/api/cull/set/choose', {
+    frames: g.frames.map(f => f.filename), chosen: g.frames.filter(f => f.decision === 'KEEP').map(f => f.filename),
+    reviewed: !!g.reviewed, active_ms: Math.min(takeTime(), 3600000),
+  });
+}
+async function prepareSet(liked) {
+  $('narrow').hidden = liked < 2; $('target').max = liked;
+  $('which-row').hidden = true; $('open-set').hidden = true; $('suggest-result').textContent = '';
+  await waitForSaves();
+  let d; try { d = await (await fetch('/api/cull/set')).json(); } catch { return; }
+  theSet = d.set;
+  if (!theSet) { $('target').value = Math.max(1, Math.round(liked / 2)); return; }
+  const n = setSize();
+  $('target').value = theSet.target; $('suggest').textContent = 'Suggest again'; $('suggest').classList.remove('primary');
+  $('open-set').hidden = false; $('open-set').className = 'primary'; $('open-set').textContent = `Open my set (${n})`;
+  $('which-row').hidden = false;
+  $('which').options[0].textContent = `My set (${n})`; $('which').options[1].textContent = `Everything I kept (${d.liked})`;
+  $('suggest-result').textContent = 'Suggesting again starts the set over.'
+    + (theSet.new_keepers ? ` ${count(theSet.new_keepers, 'photo')} you kept since then ${theSet.new_keepers === 1 ? 'is' : 'are'} not in it yet.` : '');
+}
+$('suggest-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('suggest').disabled = true; $('suggest-result').className = 'result'; $('suggest-result').textContent = 'Comparing your photos…';
+  try {
+    await waitForSaves();
+    const r = await fetch('/api/cull/set/suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: +$('target').value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    theSet = d.set; enter('set', theSet.groups); history = []; showSet();
+  } catch (err) { $('suggest-result').className = 'result bad'; $('suggest-result').textContent = err.message || 'That did not work. Is the tool still running in the terminal?'; }
+  $('suggest').disabled = false;
+};
+$('open-set').onclick = () => { enter('set', theSet.groups); showSet(); };
+$('set-done').onclick = () => showDone();
+$('check').onclick = () => open(Math.max(0, moments.findIndex(m => !m.reviewed)));
+function showSet() {
+  visible('set'); $('set').scrollTop = 0;
+  const n = setSize(), left = moments.filter(m => !m.reviewed).length, unused = setFrames().length - n;
+  $('set-title').textContent = `Your set: ${count(n, 'photo')}`;
+  $('set-sub').textContent = `You asked for about ${theSet.target}.` + (left ? '' : ' All checked.');
+  $('check').textContent = left === moments.length ? 'Check them one by one' : left ? `Carry on checking (${left} left)` : 'Go through them again';
+  $('unused-title').textContent = unused ? `Good, but not used (${unused})` : '';
+  const tile = (g, f, label) => {
+    const b = document.createElement('button'); b.className = 'tile'; b.title = f.filename;
+    b.setAttribute('aria-label', `${f.filename}, compare with look-alikes`);
+    b.append(Object.assign(new Image(), { src: img(f.filename, 'thumb'), alt: '', loading: 'lazy' }));
+    if (label) b.append(Object.assign(document.createElement('span'), { textContent: label }));
+    b.onclick = () => open(moments.indexOf(g)); return b;
+  };
+  const pick = (want, label) => moments.flatMap(g => g.frames.filter(f => (f.decision === 'KEEP') === want).map(f => tile(g, f, label(g))));
+  $('chosen').replaceChildren(...pick(true, g => { const o = g.frames.filter(f => f.decision !== 'KEEP').length; return o ? `${o} like it` : ''; }));
+  $('unused').replaceChildren(...pick(false, () => ''));
+}
+
 const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
 $('finish').onclick = finish;
-$('help').onclick = () => { visible('start'); };
-$('back').onclick = () => open(Math.min(at, moments.length - 1));
+$('help').onclick = () => { enter('cull', cullList); visible('start'); };
+$('back').onclick = () => moments.length && open(Math.min(at, moments.length - 1));
 $('to-undecided').onclick = () => open(moments.findIndex(m => !decided(m)));
 try { $('stars').value = localStorage.getItem('cull-stars') || '1'; } catch {}
 $('stars').onchange = () => { try { localStorage.setItem('cull-stars', $('stars').value); } catch {} };
@@ -438,7 +554,7 @@ async function handOver(button, result, url, busy, describe) {
   result.className = 'result'; result.textContent = busy;
   try {
     await waitForSaves();
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stars: +$('stars').value }) });
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stars: +$('stars').value, which: $('which-row').hidden ? 'liked' : $('which').value }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.message);
     result.textContent = describe(d).filter(Boolean).join(' ');

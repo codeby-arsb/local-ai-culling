@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 MODEL_ID = "laion-sac-logos-ava1-l14-v1"
 WEIGHTS_FILENAME = "aesthetic_clip_vitl14.safetensors"
 CACHE_FILENAME = "aesthetic_scores.json"
+VECTORS_FILENAME = "photo_vectors.npz"  # what each photo shows, for finding look-alikes
 
 # Pinned revisions, checked against these SHA-256 sums after download.
 CLIP_URL = (
@@ -141,10 +142,11 @@ def _build_model():
             for block in self.transformer.resblocks:
                 x = block(x)
             x = self.ln_post(x[:, 0]) @ self.proj
-            x = nn.functional.normalize(x.float(), dim=-1).to(self.proj.dtype)
+            vector = nn.functional.normalize(x.float(), dim=-1)
+            x = vector.to(self.proj.dtype)
             for layer in self.head.values():
                 x = layer(x)
-            return x.squeeze(-1).float()
+            return x.squeeze(-1).float(), vector
 
     with torch.device("meta"):
         return AestheticModel()
@@ -219,8 +221,11 @@ def _load_image(path: str) -> Optional[np.ndarray]:
         return None
 
 
-def score_images(paths: Sequence[str]) -> List[Optional[float]]:
-    """Scores image files; None for any that cannot be read."""
+def score_images(paths: Sequence[str], vectors: Optional[Dict[str, np.ndarray]] = None) -> List[Optional[float]]:
+    """
+    Scores image files; None for any that cannot be read. When vectors is given, CLIP's
+    description of each photo is added to it as {path: 768 numbers}.
+    """
     import torch
     from safetensors.torch import load_file
 
@@ -239,9 +244,12 @@ def score_images(paths: Sequence[str]) -> List[Optional[float]]:
             good = [i for i, a in enumerate(loaded) if a is not None]
             if good:
                 batch = torch.from_numpy(np.stack([loaded[i] for i in good])).to(device, dtype)
-                for i, value in zip(good, model(batch).cpu().tolist()):
+                values, described = (t.cpu().numpy() for t in model(batch))
+                for i, value, vector in zip(good, values, described):
                     if np.isfinite(value):
                         scores[begin + i] = round(float(value), 4)
+                        if vectors is not None:
+                            vectors[paths[begin + i]] = vector.astype(np.float16)
             now, done = time.perf_counter(), min(begin + BATCH_SIZE, len(paths))
             if now - last_note > 10 and done < len(paths):
                 left = (now - start) / done * (len(paths) - done)
@@ -251,6 +259,17 @@ def score_images(paths: Sequence[str]) -> List[Optional[float]]:
 
 
 # --- pipeline ------------------------------------------------------------------
+
+
+def load_vectors(internal_dir: Path) -> Dict[str, np.ndarray]:
+    """{preview file name: CLIP vector} saved by the last scoring run; empty without one."""
+    try:
+        with np.load(internal_dir / VECTORS_FILENAME, allow_pickle=False) as saved:
+            if str(saved["model"]) == MODEL_ID:
+                return dict(zip(saved["names"].tolist(), saved["vectors"]))
+    except (OSError, ValueError, KeyError):
+        pass
+    return {}
 
 
 def score_previews(previews: Dict[str, str], internal_dir: Path) -> Dict[str, float]:
@@ -267,14 +286,23 @@ def score_previews(previews: Dict[str, str], internal_dir: Path) -> Dict[str, fl
     except (OSError, ValueError, KeyError, AttributeError):
         pass
 
-    todo = [p for p in previews.values() if Path(p).name not in cached]
+    vectors = load_vectors(internal_dir)
+    todo = [p for p in previews.values() if Path(p).name not in cached or Path(p).name not in vectors]
     if todo:
-        for path, score in zip(todo, score_images(todo)):
+        new_vectors: Dict[str, np.ndarray] = {}
+        for path, score in zip(todo, score_images(todo, new_vectors)):
             if score is not None:
                 cached[Path(path).name] = score
+        vectors.update({Path(p).name: v for p, v in new_vectors.items()})
         current = {Path(p).name for p in previews.values()}
         payload = {"model": MODEL_ID, "scores": {k: v for k, v in cached.items() if k in current}}
         cache_path.write_text(json.dumps(payload), encoding="utf-8")
+        names = sorted(current & set(vectors))
+        if names:
+            np.savez(
+                internal_dir / VECTORS_FILENAME,
+                model=MODEL_ID, names=np.array(names), vectors=np.stack([vectors[n] for n in names]),
+            )
     return {fn: cached[Path(p).name] for fn, p in previews.items() if Path(p).name in cached}
 
 
