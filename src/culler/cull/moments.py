@@ -85,6 +85,26 @@ def add_timing(output_dir: Path, entry: Dict[str, Any]) -> None:
         f.write(json.dumps(entry) + "\n")
 
 
+def agreement(output_dir: Path) -> Dict[str, int]:
+    """How often the model's guess matched the photographer's latest decision, per moment."""
+    latest: Dict[str, bool] = {}
+    try:
+        lines = (output_dir / ".internal" / TIMING_FILENAME).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        moment = entry.get("moment")
+        if entry.get("undo"):
+            latest.pop(moment, None)
+        elif "ai_agreed" in entry:
+            latest[moment] = bool(entry["ai_agreed"])
+    return {"agreed": sum(latest.values()), "moments": len(latest)}
+
+
 def active_seconds(output_dir: Path) -> float:
     """Time spent deciding so far; the page leaves out breaks longer than 30 seconds."""
     total = 0.0

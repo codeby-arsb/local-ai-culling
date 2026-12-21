@@ -4,9 +4,10 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, Optional
 
 import numpy as np
+import pandas as pd
 import rawpy
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -16,6 +17,8 @@ from pydantic import BaseModel, Field
 from culler.ai.aesthetic import load_vectors
 from culler.cull import final_set as fin
 from culler.cull import moments as mo
+from culler.cull.predict import Guesser, learning_features
+from culler.ranking.personalize import FEATURE_NAMES as FACE_FEATURES
 from culler.cull.ratings import copy_keepers, rate_originals
 
 logger = logging.getLogger(__name__)
@@ -27,6 +30,7 @@ SET_FOLDER = "FINAL"
 class Decision(BaseModel):
     decisions: Dict[str, str]
     active_ms: float = Field(default=0.0, ge=0, le=3_600_000)
+    ai_guess: Optional[List[str]] = None  # the photos the model marked good, if it showed a guess
 
 
 class Finish(BaseModel):
@@ -102,8 +106,12 @@ def decide(body: Decision):
         "at": datetime.now().isoformat(timespec="seconds"),
         "photos": len(body.decisions),
         "kept": sum(d == mo.KEEP for d in body.decisions.values()),
+        "moment": min(body.decisions),
         "undo": mo.UNDONE in body.decisions.values(),
         "active_ms": round(body.active_ms),
+        **({} if body.ai_guess is None or mo.UNDONE in body.decisions.values() else {
+            "ai_agreed": set(body.ai_guess) == {fn for fn, d in body.decisions.items() if d == mo.KEEP},
+        }),
     })
     return {"saved": len(body.decisions)}
 
@@ -125,6 +133,47 @@ def full_size(filename: str):
     except Exception as e:
         logger.warning(f"No full-size preview inside {filename}: {e}")
     return _server().serve_image(filename, mode="preview")
+
+
+# --- the model's guesses ---------------------------------------------------------
+
+_guessers: Dict[str, Guesser] = {}
+
+
+def _guesser() -> Optional[Guesser]:
+    """Built once per shoot: what earlier shoots taught, ready to relearn from this one."""
+    output_dir = _output_dir()
+    key = str(output_dir.resolve())
+    if key not in _guessers:
+        server = _server()
+        library = server._taste_library()
+        rows = library.training_rows(exclude_shoot=server._SHOOT_ID) if library else None
+        if not server.has_enough_background(rows):
+            return None
+        features_df = server.load_pipeline_features(output_dir)
+        names = features_df["filename"].astype(str).tolist()
+        vectors = server.photo_vectors_by_name(output_dir)
+        stacked = np.stack([vectors[n] for n in names]) if vectors and all(n in vectors for n in names) else None
+        faces = features_df.reindex(columns=list(FACE_FEATURES)).apply(pd.to_numeric, errors="coerce").to_numpy()
+        _guessers[key] = Guesser(
+            names, server.scores_from_earlier_shoots(output_dir),
+            learning_features(stacked, faces), float(rows["is_keep"].astype(int).mean()),
+        )
+    return _guessers[key]
+
+
+@router.get("/api/cull/guesses")
+def guesses():
+    """The model's good/not-good guess for every photo, learned from the decisions so far."""
+    guesser = _guesser()
+    if guesser is None:
+        return {"available": False, "guesses": {},
+                "message": "No guesses yet: the taste library needs at least 20 keeps from earlier shoots."}
+    output_dir = _output_dir()
+    decisions = _server()._latest_feedback_decisions(output_dir)
+    learned_from = sum(d in (mo.KEEP, mo.REJECT) for d in decisions.values())
+    return {"available": True, "learned_from": learned_from, "guesses": guesser.guess(decisions),
+            "agreement": mo.agreement(output_dir)}
 
 
 # --- the final set -----------------------------------------------------------------

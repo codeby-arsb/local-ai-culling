@@ -46,6 +46,9 @@
   .frame.kept .photo { border-color: var(--keep); }
   .frame.kept .num { background: var(--keep); color: #10240f; }
   .frame.kept .num::after { content: " keep"; font-weight: 600; font-size: 13px; }
+  .frame.kept.guess .photo { border-style: dashed; }
+  .frame.kept.guess .num { background: rgba(0,0,0,.72); color: var(--keep); outline: 2px dashed var(--keep); }
+  .frame.kept.guess .num::after { content: " AI: good"; }
   .in-set .frame.kept .num::after { content: " use"; }
   .frame.out .photo img, .frame.out .faces { opacity: .38; }
   .faces { display: flex; gap: 5px; justify-content: center; flex: none; }
@@ -93,6 +96,7 @@
   <p id="start-sub" class="muted"></p>
   <div id="start-ready" hidden>
     <div class="row"><button id="go" class="primary">Start culling</button></div>
+    <label class="option" id="ai-option"><input type="checkbox" id="ai-on" checked> <span id="ai-text">Show what the AI thinks is good, so you only correct it. It learns from every correction.</span></label>
     <div id="auto">
       <h2>Or let it pick for you</h2>
       <p>Skip culling: say how many photos you need. It picks a varied set from the whole shoot, then you swap any you don't like.</p>
@@ -210,7 +214,9 @@ const full = (name) => `/api/cull/full/${encodeURIComponent(name)}`;
 const count = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 let moments = [], all = [], cullList = [], at = 0, marks = new Set(), history = [];
-let mode = 'cull', theSet = null;  // mode 'set': moments are groups of look-alikes
+let mode = 'cull', theSet = null;
+let ai = { on: false, guesses: {}, learned: 0, agreed: 0, moments: 0, fresh: 0 };
+let marksFromAI = false;  // mode 'set': moments are groups of look-alikes
 let shoot = '', activeSeconds = 0, zoom = false, pointer = { x: .5, y: .5 };
 
 // ---- Time spent deciding. Pauses count for at most 30 seconds. ----
@@ -221,7 +227,7 @@ const takeTime = () => { tick(); const ms = spent; spent = 0; return ms; };
 
 // ---- Saving: in order, in the background, retried until it works. ----
 const queue = []; let sending = false;
-function save(decisions, ms) { push('/api/cull/decide', { decisions, active_ms: Math.min(ms, 3600000) }); }
+function save(decisions, ms, aiGuess) { push('/api/cull/decide', { decisions, active_ms: Math.min(ms, 3600000), ...(aiGuess ? { ai_guess: aiGuess } : {}) }); }
 function push(url, body) { queue.push({ url, body }); send(); }
 async function send() {
   if (sending) return;
@@ -279,6 +285,10 @@ async function load() {
   } else $('test').hidden = true;
   $('start-ready').hidden = false;
   $('go').focus();
+  try { $('ai-on').checked = localStorage.getItem('cull-ai') !== 'off'; } catch {}
+  $('ai-on').onchange = () => { try { localStorage.setItem('cull-ai', $('ai-on').checked ? 'on' : 'off'); } catch {} };
+  await loadGuesses();
+  if (!ai.available) { $('ai-on').checked = false; $('ai-on').disabled = true; $('ai-text').textContent = ai.message || 'AI guesses are not available for this shoot.'; }
   try {
     const d = await (await fetch('/api/cull/set')).json();
     if (d.set && d.set.pool === 'all') {
@@ -295,6 +305,7 @@ function splitPoint() {
 }
 $('go').onclick = () => {
   const part = document.querySelector('[name=part]:checked').value;
+  ai.on = ai.available && $('ai-on').checked;
   cullList = part === '2' ? all.slice(splitPoint()) : all;
   enter('cull', cullList);
   if (!moments.length) return;
@@ -310,6 +321,12 @@ function open(i) {
   at = i; visible('cull');
   const m = moments[at];
   marks = new Set(m.frames.flatMap((f, n) => f.decision === 'KEEP' ? [n] : []));
+  marksFromAI = false; m.aiGuess = null;
+  if (mode === 'cull' && ai.on && !decided(m)) {
+    m.aiGuess = m.frames.filter(f => ai.guesses[f.filename]?.good).map(f => f.filename);
+    marks = new Set(m.frames.flatMap((f, n) => m.aiGuess.includes(f.filename) ? [n] : []));
+    marksFromAI = true;
+  }
   zoom = false; draw();
   for (const next of moments.slice(at + 1, at + 5)) for (const f of next.frames) preload(f.filename);
 }
@@ -392,11 +409,12 @@ function refresh() {
     const kept = marks.has(+el.dataset.n);
     el.classList.toggle('kept', kept);
     el.classList.toggle('out', !kept && decided(m));
+    el.classList.toggle('guess', kept && marksFromAI);
     el.setAttribute('aria-pressed', kept);
   }
-  const pending = mode === 'set' || marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
+  const pending = mode === 'set' || (mode === 'cull' && m.aiGuess && !decided(m)) || marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
   $('marked').hidden = !pending;
-  $('marked').textContent = mode === 'set' ? (marks.size ? `Use ${marks.size === 1 ? 'this one' : `these ${marks.size}`} (Enter)` : 'Use none (Enter)') : `Keep ${marks.size} marked (Enter)`;
+  $('marked').textContent = mode === 'cull' && marksFromAI ? (marks.size ? 'Agree with the AI (Enter)' : 'Agree: keep none (Enter)') : mode === 'set' ? (marks.size ? `Use ${marks.size === 1 ? 'this one' : `these ${marks.size}`} (Enter)` : 'Use none (Enter)') : `Keep ${marks.size} marked (Enter)`;
   document.querySelector('[data-do=undo]').disabled = !history.length;
   document.querySelector('[data-do=prev]').disabled = at === 0;
   document.querySelector('[data-do=next]').disabled = at === moments.length - 1;
@@ -444,15 +462,21 @@ $('stage').addEventListener('pointermove', (e) => {
 });
 
 // ---- Deciding ----
-function keepFrame(n) { if (n < moments[at].frames.length) { marks = moments[at].frames[0].decision ? new Set([n]) : new Set([...marks, n]); decide(); } }
-function mark(n) { if (n < moments[at].frames.length) { marks.has(n) ? marks.delete(n) : marks.add(n); refresh(); } }
+function keepFrame(n) { if (n < moments[at].frames.length) { marks = moments[at].frames[0].decision || marksFromAI ? new Set([n]) : new Set([...marks, n]); decide(); } }
+function mark(n) { if (n < moments[at].frames.length) { if (marksFromAI) { marksFromAI = false; } marks.has(n) ? marks.delete(n) : marks.add(n); refresh(); } }
 function decide() {
   const m = moments[at], decisions = {};
   history.push({ m, before: m.frames.map(f => f.decision), reviewed: m.reviewed });
   m.frames.forEach((f, n) => { f.decision = marks.has(n) ? 'KEEP' : 'REJECT'; decisions[f.filename] = f.decision; });
-  if (mode === 'set') { m.reviewed = true; saveGroup(m); } else save(decisions, takeTime());
+  if (mode === 'set') { m.reviewed = true; saveGroup(m); }
+  else {
+    const guess = m.aiGuess && !history.at(-1).before.some(Boolean) ? m.aiGuess : null;
+    save(decisions, takeTime(), guess);
+    if (guess) { const same = guess.length === Object.values(decisions).filter(d => d === 'KEEP').length && guess.every(fn => decisions[fn] === 'KEEP'); ai.moments++; ai.agreed += same; }
+    if (ai.on && ++ai.fresh >= 3) { ai.fresh = 0; waitForSaves().then(loadGuesses); }
+  }
   const kept = m.frames.filter(f => f.decision === 'KEEP').map(f => f.filename);
-  $('status').textContent = mode === 'set' ? `Using ${kept.length ? kept.join(', ') : 'none of those'}` : kept.length ? `Kept ${kept.length > 2 ? count(kept.length, 'frame') : kept.join(' and ')}` : `Kept none of ${count(m.frames.length, 'frame')}`;
+  $('status').textContent = (mode === 'cull' && ai.on && ai.moments ? `AI agreed with you on ${ai.agreed} of ${ai.moments} moments · ` : '') + (mode === 'set' ? `Using ${kept.length ? kept.join(', ') : 'none of those'}` : kept.length ? `Kept ${kept.length > 2 ? count(kept.length, 'frame') : kept.join(' and ')}` : `Kept none of ${count(m.frames.length, 'frame')}`);
   let next = moments.findIndex((x, i) => i > at && !decided(x));
   if (next < 0) next = moments.findIndex(x => !decided(x));
   next < 0 ? finish() : open(next);
@@ -498,6 +522,7 @@ function showDone() {
   prepareSet(all.flatMap(m => m.frames).filter(f => f.decision === 'KEEP').length);
   const figure = (value, label) => { const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: value }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('figures').append(d); };
   figure(kept.toLocaleString(), 'kept');
+  if (ai.moments) figure(`${ai.agreed} of ${ai.moments}`, 'moments where the AI agreed with you');
   figure(frames.filter(f => f.decision === 'REJECT').length.toLocaleString(), 'set aside');
   waitForSaves().then(() => fetch('/api/cull/moments')).then(r => r.json()).then(d => {
     const s = d.active_seconds; if (!s || !seen) return;
@@ -569,6 +594,14 @@ function showSet() {
   const pick = (want, label) => moments.flatMap(g => g.frames.filter(f => (f.decision === 'KEEP') === want).map(f => tile(g, f, label(g))));
   $('chosen').replaceChildren(...pick(true, g => { const o = g.frames.filter(f => f.decision !== 'KEEP').length; return o ? `${o} like it` : ''; }));
   $('unused').replaceChildren(...pick(false, () => ''));
+}
+
+async function loadGuesses() {
+  try {
+    const d = await (await fetch('/api/cull/guesses')).json();
+    ai.available = d.available; ai.message = d.message;
+    if (d.available) { ai.guesses = d.guesses; ai.learned = d.learned_from; ai.agreed = d.agreement.agreed; ai.moments = d.agreement.moments; }
+  } catch { ai.available = false; }
 }
 
 const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
