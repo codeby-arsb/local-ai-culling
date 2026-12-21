@@ -4,9 +4,8 @@ photographer's corrections as they cull.
 
 It starts from what earlier shoots taught it (face numbers and what photos show),
 then trains a small model on this shoot's decisions so far and leans on it more as
-decisions add up. Replaying six shoots with known keeps, learning from corrections
-raised the share of "good" guesses that were keeps from 28% to 34% and the share of
-keeps it caught from 25% to 31%: it helps, but most guesses still need checking.
+decisions add up. Experimental and not shipped: replaying six shoots, it needed more
+corrections than marking nothing at all. See docs/experiments/ai-guesses.md.
 """
 
 from typing import Dict, Optional, Sequence
