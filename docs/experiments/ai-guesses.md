@@ -45,3 +45,27 @@ On 21 real moments from a new shoot (faculties), its pick of the frame to keep m
 
 - A model that compares two near-identical frames directly, trained on many "this one, not that one" choices. Google's published approach used millions of such comparisons. Every swap in "Pick for me" and every cull decision now records these choices, so the data grows with use.
 - Re-run `replay.py` as the library grows. Ship this mode only once it needs fewer corrections than marking nothing.
+
+## Follow-up: picking the frame within a burst
+
+Choosing the frame within a burst was the weak spot, so I tested it on its own. There are 258 bursts where the photographer kept exactly one frame. The score is how often the model ranks that frame first. Each shoot is scored using a model trained only on the other five. A random frame scores 107 (41%).
+
+| What the model compares | Kept frame ranked first |
+|---|---|
+| Random frame | 107 (41%) |
+| Whole-photo CLIP description, trained on "this frame, not that one" | 110–112 |
+| Sharpest eyes (full-resolution face crop) | 105 |
+| Sharpest face / whole photo / biggest face | 109 / 113 / 117 |
+| Face measurements (sharpness, brightness, size, position) | 98–101 |
+| Face numbers (smile, blink, gaze…) + aesthetic, trained on pairs | **138–140 (54%)** |
+| + CLIP of a close-up of the main face | 142 |
+
+**The photographer is very consistent.** They re-culled SAM weeks later, and in 24 of the 25 bursts where they had kept one frame, the re-cull included that same frame. So a learnable answer exists. The model reaches 54% against the photographer's 96%.
+
+**Sharpness isn't how they choose.** Picking the sharpest eyes is no better than random. Expression (smile, eyes, brows) and overall look carry the signal.
+
+**More shoots alone plateau.** Trained on 1, 2, 3, 4 and 5 shoots, it ranks the kept frame first 49%, 54%, 56%, 56% and 55% of the time. Each shoot gives about 80 "this, not that" choices. With these features, the model stops improving after about 250 choices.
+
+Next steps: a model that looks at the two frames themselves rather than at a few numbers. Either a local vision-language model that compares frames without training, or a fine-tuned image model, which needs thousands of choices: roughly 25+ culled shoots.
+
+Scripts: `frame_pairs.py`, `face_closeups.py`, `face_measures.py`, `frame_face_measures.py`, `frame_learning_curve.py`.
