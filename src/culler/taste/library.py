@@ -4,7 +4,8 @@ every shoot, so ranking can learn from earlier shoots instead of starting from z
 
 It stores, per photo: the shoot it belongs to, the filename, the burst label, the
 numbers ranking uses (personalize.LIBRARY_FEATURES) and the photographer's latest
-decision. It never stores photos, previews or file paths.
+decision, and optionally the aesthetic model's description of the photo (768
+numbers). It never stores photos, previews or file paths.
 
 Location: $CULLER_TASTE_DIR, else ~/.local-ai-culling (file taste.db).
 """
@@ -17,8 +18,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from culler.ranking.personalize import LIBRARY_FEATURES
@@ -54,6 +56,14 @@ CREATE TABLE IF NOT EXISTS photos (
     decision   TEXT,
     decided_at TEXT,
     PRIMARY KEY (shoot_id, filename)
+);
+CREATE TABLE IF NOT EXISTS vectors (
+    shoot_id   TEXT NOT NULL,
+    filename   TEXT NOT NULL,
+    model      TEXT NOT NULL,
+    vector     BLOB NOT NULL,  -- float16
+    PRIMARY KEY (shoot_id, filename, model),
+    FOREIGN KEY (shoot_id, filename) REFERENCES photos(shoot_id, filename) ON DELETE CASCADE
 );
 """
 
@@ -218,12 +228,12 @@ class TasteLibrary:
         unfinished shoot contributes only its explicit KEEP (1) and REJECT (0)
         decisions, because its undecided photos may still contain keepers.
         """
-        columns = [*LIBRARY_FEATURES, "is_keep", "shoot_id"]
+        columns = [*LIBRARY_FEATURES, "is_keep", "shoot_id", "filename"]
         if not self.path.exists():
             return pd.DataFrame(columns=columns)
         with self._connect() as conn:
             rows = conn.execute(
-                """SELECT p.shoot_id, p.features, p.decision,
+                """SELECT p.shoot_id, p.filename, p.features, p.decision,
                           s.complete OR NOT EXISTS (
                               SELECT 1 FROM photos q WHERE q.shoot_id = p.shoot_id
                               AND (q.decision IS NULL OR q.decision = 'SKIPPED'))
@@ -232,7 +242,7 @@ class TasteLibrary:
                 (exclude_shoot or "",),
             ).fetchall()
         records = []
-        for shoot_id, features, decision, finished in rows:
+        for shoot_id, filename, features, decision, finished in rows:
             if decision in IGNORED:
                 continue
             if decision == KEEP:
@@ -244,8 +254,41 @@ class TasteLibrary:
             rec = json.loads(features)
             rec["is_keep"] = label
             rec["shoot_id"] = shoot_id
+            rec["filename"] = filename
             records.append(rec)
         return pd.DataFrame(records, columns=columns)
+
+    def add_vectors(self, shoot_id: str, model: str, vectors: Dict[str, np.ndarray]) -> int:
+        """Stores photo descriptions for photos of a shoot already added."""
+        rows = [(shoot_id, fn, model, np.asarray(v, dtype=np.float16).tobytes()) for fn, v in vectors.items()]
+        with self._connect() as conn:
+            known = {r[0] for r in conn.execute("SELECT filename FROM photos WHERE shoot_id = ?", (shoot_id,))}
+            rows = [r for r in rows if r[1] in known]
+            conn.executemany("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?, ?)", rows)
+        return len(rows)
+
+    def training_vectors(
+        self, model: str, exclude_shoot: Optional[str] = None
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(vectors, is_keep, shoot ids) for the labelled photos of training_rows that have one."""
+        rows = self.training_rows(exclude_shoot=exclude_shoot)
+        if rows.empty:
+            return np.zeros((0, 0)), np.zeros(0, dtype=int), np.zeros(0, dtype=object)
+        with self._connect() as conn:
+            stored = {
+                (s, f): np.frombuffer(v, dtype=np.float16)
+                for s, f, v in conn.execute(
+                    "SELECT shoot_id, filename, vector FROM vectors WHERE model = ? AND shoot_id != ?",
+                    (model, exclude_shoot or ""),
+                )
+            }
+        keys = list(zip(rows["shoot_id"], rows["filename"]))
+        have = [k in stored for k in keys]
+        rows = rows[have]
+        if rows.empty:
+            return np.zeros((0, 0)), np.zeros(0, dtype=int), np.zeros(0, dtype=object)
+        vectors = np.stack([stored[k] for k, h in zip(keys, have) if h]).astype(np.float32)
+        return vectors, rows["is_keep"].astype(int).to_numpy(), rows["shoot_id"].to_numpy()
 
 
 def match_keeps(filenames: Iterable[str], keeps_dir: Path) -> List[str]:

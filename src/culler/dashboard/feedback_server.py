@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Iterable, Tuple
+import numpy as np
 import pandas as pd
 
 from fastapi import FastAPI, Query
@@ -14,12 +15,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 import uvicorn
 
+from culler.ai.aesthetic import MODEL_ID as VECTORS_MODEL, load_vectors
 from culler.cull.final_set import CHOICES_FILENAME, SET_FILENAME
 from culler.cull.moments import TIMING_FILENAME
 from culler.dashboard.cull_api import router as cull_router
 from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
 from culler.engine.config import AppConfig
+from culler.ranking.content import content_scores
 from culler.ranking.personalize import AESTHETIC_FEATURE, has_enough_background, rank_photos
 from culler.taste.library import SOURCE_DASHBOARD, UNDONE, TasteLibrary
 
@@ -80,25 +83,53 @@ def sync_taste_library(output_dir: Path) -> None:
         decisions = _latest_feedback_decisions(output_dir)
         if decisions:
             library.record_decisions(shoot_id, decisions)
+        vectors = photo_vectors_by_name(output_dir)
+        if vectors:
+            library.add_vectors(shoot_id, VECTORS_MODEL, vectors)
         _SHOOT_ID = shoot_id
         logger.info(f"Taste library: {library.path} ({len(library.shoots())} shoots)")
     except Exception as e:
         logger.warning(f"Taste library not updated for this shoot: {e}")
 
 
+def photo_vectors_by_name(output_dir: Path) -> Dict[str, np.ndarray]:
+    """{filename: the aesthetic model's description}, for photos that have one."""
+    saved = load_vectors(output_dir / ".internal")
+    if not saved:
+        return {}
+    index = _load_preview_index(output_dir)
+    return {fn: saved[Path(p).name] for fn, p in index.items() if Path(p).name in saved}
+
+
+def _standard(scores: Dict[str, float]) -> Dict[str, float]:
+    values = np.array(list(scores.values()), dtype=float)
+    mean, spread = np.nanmean(values), np.nanstd(values) or 1.0
+    return {k: (v - mean) / spread for k, v in scores.items()}
+
+
 def scores_from_earlier_shoots(output_dir: Path) -> Dict[str, float]:
     """
-    {filename: how much it resembles keepers from earlier shoots}. Falls back to the
-    aesthetic score, and to nothing when there is neither.
+    {filename: how much it resembles keepers from earlier shoots}: face numbers plus,
+    when both this shoot and the library have them, what the photos show. Falls back
+    to the aesthetic score, and to nothing when there is neither.
     """
     try:
         features_df = load_pipeline_features(output_dir)
         library = _taste_library()
         background = library.training_rows(exclude_shoot=_SHOOT_ID) if library else None
-        if has_enough_background(background):
-            ranked, _ = rank_photos(features_df, picks=[], background=background)
-            return dict(zip(ranked["filename"], ranked["score"].astype(float)))
-        return dict(zip(features_df["filename"].astype(str), features_df[AESTHETIC_FEATURE].astype(float)))
+        if not has_enough_background(background):
+            return dict(zip(features_df["filename"].astype(str), features_df[AESTHETIC_FEATURE].astype(float)))
+        ranked, _ = rank_photos(features_df, picks=[], background=background)
+        scores = _standard(dict(zip(ranked["filename"], ranked["score"].astype(float))))
+        vectors = photo_vectors_by_name(output_dir)
+        if vectors:
+            names = list(vectors)
+            train = library.training_vectors(VECTORS_MODEL, exclude_shoot=_SHOOT_ID)
+            content = content_scores(names, np.stack([vectors[n] for n in names]), *train)
+            if content:
+                content = _standard(content)
+                scores = {fn: s + content.get(fn, 0.0) for fn, s in scores.items()}
+        return scores
     except Exception as e:
         logger.warning(f"No scores for the suggestion: {e}")
         return {}

@@ -36,6 +36,7 @@ class Finish(BaseModel):
 
 class Target(BaseModel):
     target: int = Field(ge=1)
+    pool: Literal["liked", "all"] = "liked"  # all: every photo not rejected, no culling first
 
 
 class SetChoice(BaseModel):
@@ -129,15 +130,34 @@ def full_size(filename: str):
 # --- the final set -----------------------------------------------------------------
 
 
-def _liked_frames() -> List[Dict[str, Any]]:
-    """Every liked photo in capture order, with its burst number."""
+def _pool_frames(pool: str) -> List[Dict[str, Any]]:
+    """
+    The photos a set is chosen from, in capture order, with their burst number:
+    'liked' = the ones kept while culling; 'all' = every photo except rejects (by
+    the analysis or by the photographer).
+    """
     output_dir = _output_dir()
     moments = mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir))
+    analysis = {fn: row.get("Decision") for fn, row in mo.known_photos(output_dir).items()}
+
+    def wanted(frame):
+        if pool == "liked":
+            return frame["decision"] == mo.KEEP
+        return frame["decision"] != mo.REJECT and analysis.get(frame["filename"]) != "REJECT"
+
     return [
         {**frame, "burst": str(i)}
         for i, moment in enumerate(moments) for frame in moment["frames"]
-        if frame["decision"] == mo.KEEP
+        if wanted(frame)
     ]
+
+
+def _saved_pool() -> str:
+    try:
+        state = json.loads((_output_dir() / ".internal" / fin.SET_FILENAME).read_text(encoding="utf-8"))
+        return "all" if state.get("pool") == "all" else "liked"
+    except (OSError, ValueError, AttributeError):
+        return "liked"
 
 
 def _photo_vectors(names: List[str]):
@@ -159,15 +179,18 @@ def _photo_vectors(names: List[str]):
 
 
 def _set_payload() -> Dict[str, Any]:
-    liked = _liked_frames()
-    by_name = {f["filename"]: f for f in liked}
+    liked = len(_pool_frames("liked"))
+    pool = _saved_pool()
+    frames = _pool_frames(pool)
+    by_name = {f["filename"]: f for f in frames}
     state = fin.load_set(_output_dir(), list(by_name))
     if state is None:
-        return {"liked": len(liked), "set": None}
+        return {"liked": liked, "set": None}
     grouped = {n for g in state["groups"] for n in g["frames"]}
     return {
-        "liked": len(liked),
+        "liked": liked,
         "set": {
+            "pool": pool,
             "target": state["target"],
             "new_keepers": len(set(by_name) - grouped),
             "groups": [
@@ -193,11 +216,11 @@ def get_set():
 @router.post("/api/cull/set/suggest")
 def suggest_set(body: Target):
     """Suggests a varied set of about `target` liked photos; replaces an earlier set."""
-    liked = _liked_frames()
-    if not liked:
-        return _error("No keepers yet.", 400)
-    names = [f["filename"] for f in liked]
-    bursts = [f["burst"] for f in liked]
+    frames = _pool_frames(body.pool)
+    if not frames:
+        return _error("No keepers yet." if body.pool == "liked" else "No photos to choose from.", 400)
+    names = [f["filename"] for f in frames]
+    bursts = [f["burst"] for f in frames]
     vectors, from_model = _photo_vectors(names)
     scores = _server().scores_from_earlier_shoots(_output_dir())
     target = min(body.target, len(names))
@@ -207,13 +230,15 @@ def suggest_set(body: Target):
     groups = fin.group_lookalikes(names, bursts, vectors, suggested)
     picked = set(suggested)
     fin.save_set(_output_dir(), {
+        "pool": body.pool,
         "target": target,
         "groups": [
             {
                 "frames": g,
                 "suggested": [n for n in g if n in picked],
                 "chosen": [n for n in g if n in picked],
-                "reviewed": False,
+                # Groups without a pick are only there to be browsed, not checked.
+                "reviewed": not any(n in picked for n in g),
             }
             for g in groups
         ],
@@ -225,7 +250,7 @@ def suggest_set(body: Target):
 def choose(body: SetChoice):
     """Saves which photos of one look-alike group are in the set."""
     output_dir = _output_dir()
-    state = fin.load_set(output_dir, [f["filename"] for f in _liked_frames()])
+    state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool())])
     group = next((g for g in (state or {"groups": []})["groups"] if g["frames"] == body.frames), None)
     if group is None or not set(body.chosen) <= set(body.frames):
         return _error("Your keepers changed in the meantime. Reload the page.", 409)
@@ -251,7 +276,8 @@ def _keepers_and_others(which: str):
     decisions = _server()._latest_feedback_decisions(output_dir)
     wanted = {fn for fn, d in decisions.items() if d == mo.KEEP}
     if which == "set":
-        wanted = set(fin.chosen_names(fin.load_set(output_dir, list(wanted))))
+        pool = [f["filename"] for f in _pool_frames(_saved_pool())]
+        wanted = set(fin.chosen_names(fin.load_set(output_dir, pool)))
     keepers: Dict[str, Path] = {}
     others: Dict[str, Path] = {}
     for fn, row in mo.known_photos(output_dir).items():

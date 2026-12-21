@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from culler.ai.aesthetic import MODEL_ID as VECTORS_MODEL
+from culler.dashboard.feedback_server import photo_vectors_by_name
 from culler.ranking.__main__ import load_pipeline_features
 from culler.taste.library import SOURCE_IMPORT, TasteLibrary, match_keeps
 
@@ -34,6 +36,9 @@ def cmd_import(args: argparse.Namespace, library: TasteLibrary) -> int:
     shoot_id = session["dataset_id"]
 
     library.add_shoot(shoot_id, name, features, source=SOURCE_IMPORT)
+    vectors = photo_vectors_by_name(output_dir)
+    if vectors:
+        library.add_vectors(shoot_id, VECTORS_MODEL, vectors)
     keeps = match_keeps(features["filename"].astype(str), keeps_dir)
     matched = library.import_keeps(shoot_id, keeps)
     keep_files = sum(1 for p in keeps_dir.rglob("*") if p.is_file() and not p.name.startswith("."))

@@ -46,6 +46,12 @@ Open `http://localhost:8000/cull` after analysing a shoot. Each screen is one mo
 
 When you finish, you can copy your keepers (or only [your set](#suggest-my-set)) to a folder or pass them on as star ratings (XMP). RAW files get a small `.xmp` file next to them. An `.xmp` file from another app is never overwritten, and original photos are never changed.
 
+### Pick for me
+
+Don't want to cull at all? On the culling page's start screen, say how many photos you need and press **Pick for me**. It picks a varied set from the whole shoot (rejects left out), and you go through only the picks, each next to its look-alikes, swapping any you don't like.
+
+It learns from the photos you kept on earlier shoots: the face numbers, and what the photos show (from the optional aesthetic model). Tested on six shoots, each picked using only the other five, 42 of its 120 picks (20 per shoot) were photos the photographer had kept; random varied picks got 23, and the face numbers alone 32. So it gets about one in three right today: a first draft to correct, not a finished selection.
+
 ### Suggest my set
 
 On a good shoot you may like far more photos than you would ever use. On the finish screen, say about how many you need and the tool suggests that many from the photos you kept. It takes one photo per burst before any second one and avoids photos that look alike. You then go through groups of look-alikes with the suggestion marked: `Enter` accepts it, a number key uses another photo instead. Photos you don't use stay in your keepers.

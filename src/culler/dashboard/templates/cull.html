@@ -93,6 +93,18 @@
   <p id="start-sub" class="muted"></p>
   <div id="start-ready" hidden>
     <div class="row"><button id="go" class="primary">Start culling</button></div>
+    <div id="auto">
+      <h2>Or let it pick for you</h2>
+      <p>Skip culling: say how many photos you need. It picks a varied set from the whole shoot, then you swap any you don't like.</p>
+      <form class="row" id="auto-form">
+        <label for="auto-target">How many?</label>
+        <input id="auto-target" type="number" min="1" step="1" value="20" required>
+        <button id="auto-go">Pick for me</button>
+        <button id="auto-open" type="button" hidden></button>
+      </form>
+      <p id="auto-result" class="result" role="status"></p>
+      <p class="muted">It learns from photos you kept on earlier shoots. Tested on six shoots, about 1 in 3 of its picks were photos the photographer had kept (1 in 5 for random picks), so expect to swap some.</p>
+    </div>
     <div id="keys-home"></div>
     <details id="test">
       <summary>Compare with your usual way</summary>
@@ -149,8 +161,8 @@
   <div class="row"><button id="back">Back to culling</button> <button id="to-undecided" hidden></button></div>
 
   <div id="narrow">
-    <h2>Too many to use? Narrow them down</h2>
-    <p>Say about how many you would really use. You get a varied suggestion, then swap any photo you disagree with. Everything you kept stays kept.</p>
+    <h2 id="narrow-title">Too many to use? Narrow them down</h2>
+    <p id="narrow-text">Say about how many you would really use. You get a varied suggestion, then swap any photo you disagree with. Everything you kept stays kept.</p>
     <form class="row" id="suggest-form">
       <label for="target">About how many?</label>
       <input id="target" type="number" min="1" step="1" required>
@@ -267,6 +279,14 @@ async function load() {
   } else $('test').hidden = true;
   $('start-ready').hidden = false;
   $('go').focus();
+  try {
+    const d = await (await fetch('/api/cull/set')).json();
+    if (d.set && d.set.pool === 'all') {
+      theSet = d.set;
+      $('auto-target').value = theSet.target; $('auto-go').textContent = 'Pick again';
+      $('auto-open').hidden = false; $('auto-open').className = 'primary'; $('auto-open').textContent = `Open my set (${setSize()})`;
+    }
+  } catch {}
 }
 function splitPoint() {
   const target = photosIn(all) / 2; let n = 0;
@@ -467,9 +487,11 @@ function showDone() {
   visible('done');
   const frames = moments.flatMap(m => m.frames), kept = frames.filter(f => f.decision === 'KEEP').length;
   const left = moments.filter(m => !decided(m)), seen = all.flatMap(m => m.frames).filter(f => f.decision).length;
-  $('done-title').textContent = left.length ? `${shoot}: so far` : `${shoot}: all decided`;
-  $('done-sub').textContent = left.length ? `${count(left.length, 'moment')} still to go.` : 'Every moment has a decision. You can still go back and change any of them.';
-  $('to-undecided').hidden = !left.length; $('to-undecided').textContent = 'Go to the next undecided moment';
+  const picked = !seen && theSet?.pool === 'all';  // the set was picked for them; nothing culled
+  $('done-title').textContent = picked ? `${shoot}: your set` : left.length ? `${shoot}: so far` : `${shoot}: all decided`;
+  $('done-sub').textContent = picked ? 'Picked for you from the whole shoot.' : left.length ? `${count(left.length, 'moment')} still to go.` : 'Every moment has a decision. You can still go back and change any of them.';
+  $('to-undecided').hidden = !left.length || picked; $('to-undecided').textContent = 'Go to the next undecided moment';
+  $('figures').hidden = picked; $('back').textContent = picked ? 'Cull it myself instead' : 'Back to culling';
   $('raw-block').hidden = !frames.some(f => /\.(arw|cr2|cr3|nef|raf|rw2|orf)$/i.test(f.filename));
   $('copy').disabled = $('rate').disabled = !all.some(m => m.frames.some(f => f.decision === 'KEEP'));
   $('figures').replaceChildren();
@@ -493,32 +515,40 @@ function saveGroup(g) {
   });
 }
 async function prepareSet(liked) {
-  $('narrow').hidden = liked < 2; $('target').max = liked;
+  $('narrow').hidden = liked < 2; $('target').max = liked || '';
   $('which-row').hidden = true; $('open-set').hidden = true; $('suggest-result').textContent = '';
   await waitForSaves();
   let d; try { d = await (await fetch('/api/cull/set')).json(); } catch { return; }
   theSet = d.set;
   if (!theSet) { $('target').value = Math.max(1, Math.round(liked / 2)); return; }
   const n = setSize();
+  const auto = theSet.pool === 'all';
+  $('narrow-title').textContent = auto ? 'Want a different number?' : 'Too many to use? Narrow them down';
+  $('narrow-text').textContent = auto ? 'Pick again from the whole shoot. This starts the set over.' : 'Say about how many you would really use. You get a varied suggestion, then swap any photo you disagree with. Everything you kept stays kept.';
+  $('narrow').hidden = false; $('copy').disabled = $('rate').disabled = !n && !liked;
+  $('which').options[1].hidden = !liked; if (!liked) $('which').value = 'set';
   $('target').value = theSet.target; $('suggest').textContent = 'Suggest again'; $('suggest').classList.remove('primary');
   $('open-set').hidden = false; $('open-set').className = 'primary'; $('open-set').textContent = `Open my set (${n})`;
   $('which-row').hidden = false;
   $('which').options[0].textContent = `My set (${n})`; $('which').options[1].textContent = `Everything I kept (${d.liked})`;
-  $('suggest-result').textContent = 'Suggesting again starts the set over.'
+  $('suggest-result').textContent = (auto ? '' : 'Suggesting again starts the set over.')
     + (theSet.new_keepers ? ` ${count(theSet.new_keepers, 'photo')} you kept since then ${theSet.new_keepers === 1 ? 'is' : 'are'} not in it yet.` : '');
 }
-$('suggest-form').onsubmit = async (e) => {
-  e.preventDefault();
-  $('suggest').disabled = true; $('suggest-result').className = 'result'; $('suggest-result').textContent = 'Comparing your photos…';
+async function makeSet(button, result, target, pool) {
+  button.disabled = true; result.className = 'result'; result.textContent = 'Comparing your photos…';
   try {
     await waitForSaves();
-    const r = await fetch('/api/cull/set/suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: +$('target').value }) });
+    const r = await fetch('/api/cull/set/suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target, pool }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.message);
+    result.textContent = '';
     theSet = d.set; enter('set', theSet.groups); history = []; showSet();
-  } catch (err) { $('suggest-result').className = 'result bad'; $('suggest-result').textContent = err.message || 'That did not work. Is the tool still running in the terminal?'; }
-  $('suggest').disabled = false;
-};
+  } catch (err) { result.className = 'result bad'; result.textContent = err.message || 'That did not work. Is the tool still running in the terminal?'; }
+  button.disabled = false;
+}
+$('suggest-form').onsubmit = (e) => { e.preventDefault(); makeSet($('suggest'), $('suggest-result'), +$('target').value, theSet?.pool === 'all' ? 'all' : 'liked'); };
+$('auto-form').onsubmit = (e) => { e.preventDefault(); makeSet($('auto-go'), $('auto-result'), +$('auto-target').value, 'all'); };
+$('auto-open').onclick = () => { enter('set', theSet.groups); showSet(); };
 $('open-set').onclick = () => { enter('set', theSet.groups); showSet(); };
 $('set-done').onclick = () => showDone();
 $('check').onclick = () => open(Math.max(0, moments.findIndex(m => !m.reviewed)));
@@ -526,9 +556,9 @@ function showSet() {
   visible('set'); $('set').scrollTop = 0;
   const n = setSize(), left = moments.filter(m => !m.reviewed).length, unused = setFrames().length - n;
   $('set-title').textContent = `Your set: ${count(n, 'photo')}`;
-  $('set-sub').textContent = `You asked for about ${theSet.target}.` + (left ? '' : ' All checked.');
+  $('set-sub').textContent = `You asked for about ${theSet.target}${theSet.pool === 'all' ? ', picked from the whole shoot' : ''}.` + (left ? '' : ' All checked.');
   $('check').textContent = left === moments.length ? 'Check them one by one' : left ? `Carry on checking (${left} left)` : 'Go through them again';
-  $('unused-title').textContent = unused ? `Good, but not used (${unused})` : '';
+  $('unused-title').textContent = !unused ? '' : theSet.pool === 'all' ? `Not picked (${unused})` : `Good, but not used (${unused})`;
   const tile = (g, f, label) => {
     const b = document.createElement('button'); b.className = 'tile'; b.title = f.filename;
     b.setAttribute('aria-label', `${f.filename}, compare with look-alikes`);

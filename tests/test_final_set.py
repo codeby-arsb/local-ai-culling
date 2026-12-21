@@ -109,3 +109,17 @@ def test_new_shoot_in_the_same_folder_sets_the_old_set_aside(tmp_path):
     fs.manage_session(tmp_path)
     assert not any((internal / name).exists() for name in fs.SHOOT_FILES)
     assert len(list(internal.glob("*_Old_*"))) == len(fs.SHOOT_FILES)
+
+
+def test_pick_for_me_needs_no_culling(shoot):  # noqa: F811
+    _, out, client = shoot
+    client.post("/api/cull/decide", json={"decisions": {"IMG 10.jpg": "REJECT"}})
+    data = client.post("/api/cull/set/suggest", json={"target": 2, "pool": "all"}).json()
+    assert data["set"]["pool"] == "all" and data["liked"] == 0
+    frames = [f["filename"] for g in data["set"]["groups"] for f in g["frames"]]
+    assert sorted(frames) == ["A.ARW", "IMG 2.jpg", "IMG 3.jpg"]  # the rejected photo is left out
+    assert sum(map(len, _chosen(data))) == 2
+    # Only groups holding a pick are waiting to be checked.
+    assert all(g["reviewed"] == (not any(f["decision"] == "KEEP" for f in g["frames"])) for g in data["set"]["groups"])
+    result = client.post("/api/cull/copy-keepers", json={"stars": 3, "which": "set"}).json()
+    assert result["copied"] == 2
