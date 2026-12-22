@@ -69,3 +69,25 @@ Choosing the frame within a burst was the weak spot, so I tested it on its own. 
 Next steps: a model that looks at the two frames themselves rather than at a few numbers. Either a local vision-language model that compares frames without training, or a fine-tuned image model, which needs thousands of choices: roughly 25+ culled shoots.
 
 Scripts: `frame_pairs.py`, `face_closeups.py`, `face_measures.py`, `frame_face_measures.py`, `frame_learning_curve.py`.
+
+## Follow-up: a local vision-language model
+
+I tested Qwen3-VL-8B-Instruct (4-bit, MLX, Apache 2.0) on the Mac, with no training on this photographer's choices. It used the same 258 bursts, shown at 896 px.
+
+| How it was asked | Kept frame chosen |
+|---|---|
+| Random frame | 107 (41%) |
+| All frames at once, "which number would you keep?" (in order / reversed) | 125 / 101 |
+| One photo at a time, rated 1–9, expected rating from the digit probabilities | **129 (50%)** |
+| Face numbers + aesthetic, trained on the photographer's pairs (for comparison) | 140 (54%) |
+| That model + the vision rating | 137–141 |
+
+**Shown all the frames at once, it mostly picks a position.** It answered "2" in about 85% of bursts, whatever was shown second, so the in-order and reversed runs disagree. Rating photos one at a time removes that bias, and it gets 129 with no training on the photographer's taste, close to the trained face model. Adding its rating to the face model doesn't help: both mostly respond to the same visible cues (smile, eyes).
+
+It takes about 2.5 s per photo on an M5 with 16 GB, which is too slow to rate whole shoots of thousands of photos, but fine for rating only the frames of each burst.
+
+Scripts: `vision_model_pick.py`, `vision_model_rate.py`.
+
+## Where this leaves frame choice
+
+Every approach tried lands between 50% and 55%, against the photographer's own 96%. What separates their chosen frame from its neighbours isn't captured by face numbers, sharpness, CLIP descriptions, or an 8B vision model's general sense of a good photo. The remaining routes need much more of the photographer's own data: fine-tuning an image model on thousands of their "this frame, not that one" choices (roughly 25+ culled shoots), or recording why they chose (a one-tap reason when they pick).
