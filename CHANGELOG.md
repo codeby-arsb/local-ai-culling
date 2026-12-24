@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
 
 ### Fixed
+- Opening the dashboard on a shoot imported from a keeps folder no longer replaces the imported keeps in the taste library with older dashboard decisions.
 - Culling times of an earlier shoot no longer count towards a new shoot analysed into the same output folder.
 - Re-running on the same output folder no longer empties `KEEP/`.
 - Switching the dashboard to a new shoot in the same output folder now archives the previous shoot's decisions. Before, they stayed active: photos with the same filenames were hidden as already reviewed, and old picks fed "Rank by my picks".

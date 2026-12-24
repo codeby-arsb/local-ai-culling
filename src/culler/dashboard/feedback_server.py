@@ -24,7 +24,7 @@ from culler.ranking.__main__ import load_pipeline_features
 from culler.engine.config import AppConfig
 from culler.ranking.content import content_scores
 from culler.ranking.personalize import AESTHETIC_FEATURE, has_enough_background, rank_photos
-from culler.taste.library import SOURCE_DASHBOARD, UNDONE, TasteLibrary
+from culler.taste.library import SOURCE_DASHBOARD, SOURCE_IMPORT, UNDONE, TasteLibrary
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,9 @@ def _taste_library():
 def sync_taste_library(output_dir: Path) -> None:
     """
     Registers this shoot in the taste library and copies in the decisions already
-    made in its dashboard, so they count for later shoots. Never stops the dashboard.
+    made in its dashboard, so they count for later shoots. A shoot imported from a keeps
+    folder is left as imported: newer dashboard decisions were saved when they were made.
+    Never stops the dashboard.
     """
     global _SHOOT_ID
     _SHOOT_ID = None
@@ -80,7 +82,8 @@ def sync_taste_library(output_dir: Path) -> None:
             shoot_id, session.get("dataset_name") or output_dir.name, features_df,
             source=SOURCE_DASHBOARD,
         )
-        decisions = _latest_feedback_decisions(output_dir)
+        imported = any(s.shoot_id == shoot_id and s.source == SOURCE_IMPORT for s in library.shoots())
+        decisions = {} if imported else _latest_feedback_decisions(output_dir)
         if decisions:
             library.record_decisions(shoot_id, decisions)
         vectors = photo_vectors_by_name(output_dir)

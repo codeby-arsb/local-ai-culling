@@ -182,6 +182,38 @@ class TestDashboardUsesLibrary(unittest.TestCase):
             finally:
                 fs._OUTPUT_DIR = prev
 
+    def test_imported_keeps_win_over_older_dashboard_decisions(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            out = self._output(tmp, "s", 1, "id-s")
+            fs.manage_session(out)
+            fs.sync_taste_library(out)
+            prev = fs._OUTPUT_DIR
+            fs._OUTPUT_DIR = str(out)
+
+            def kept():
+                rows = TasteLibrary().training_rows()
+                return set(rows.loc[rows["is_keep"] == 1, "filename"])
+
+            try:
+                fs.save_decisions([("s_000.jpg", "REVIEW", "REJECT"), ("s_001.jpg", "REVIEW", "KEEP")])
+                fs.sync_taste_library(out)
+                self.assertEqual(kept(), {"s_001.jpg"})
+
+                keeps = tmp / "keeps"
+                keeps.mkdir()
+                (keeps / "s_000.jpg").write_bytes(b"x")
+                taste_cli(["import", "--output", str(out), "--keeps", str(keeps)])
+                fs.sync_taste_library(out)  # opening the dashboard again
+                self.assertEqual(kept(), {"s_000.jpg"})
+
+                # A choice made after the import counts, and survives reopening
+                fs.save_decisions([("s_002.jpg", "REVIEW", "KEEP")])
+                fs.sync_taste_library(out)
+                self.assertEqual(kept(), {"s_000.jpg", "s_002.jpg"})
+            finally:
+                fs._OUTPUT_DIR = prev
+
     def test_switched_off_library_records_nothing(self):
         from unittest import mock
 
