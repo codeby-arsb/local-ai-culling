@@ -8,10 +8,11 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from culler.ai.aesthetic import MODEL_ID as VECTORS_MODEL
 from culler.dashboard.feedback_server import photo_vectors_by_name
+from culler.dashboard.home import shoot_name
 from culler.ranking.__main__ import load_pipeline_features
 from culler.taste.library import SOURCE_IMPORT, TasteLibrary, match_keeps
 
@@ -25,24 +26,27 @@ def read_session(output_dir: Path) -> dict:
     return json.loads(session_path.read_text(encoding="utf-8"))
 
 
+def import_shoot(output_dir: Path, keeps_dir: Path, library: TasteLibrary, name: str) -> Tuple[int, int]:
+    """Adds a shoot whose keeps are in keeps_dir; returns (photos, keeps that matched a photo)."""
+    shoot_id = read_session(output_dir)["dataset_id"]
+    features = load_pipeline_features(output_dir)
+    library.add_shoot(shoot_id, name, features, source=SOURCE_IMPORT)
+    vectors = photo_vectors_by_name(output_dir)
+    if vectors:
+        library.add_vectors(shoot_id, VECTORS_MODEL, vectors)
+    return len(features), library.import_keeps(shoot_id, match_keeps(features["filename"].astype(str), keeps_dir))
+
+
 def cmd_import(args: argparse.Namespace, library: TasteLibrary) -> int:
     output_dir = Path(args.output)
     keeps_dir = Path(args.keeps)
     if not keeps_dir.is_dir():
         raise SystemExit(f"Keeps folder not found: {keeps_dir}")
-    session = read_session(output_dir)
-    features = load_pipeline_features(output_dir)
-    name = args.name or session.get("dataset_name") or output_dir.name
-    shoot_id = session["dataset_id"]
-
-    library.add_shoot(shoot_id, name, features, source=SOURCE_IMPORT)
-    vectors = photo_vectors_by_name(output_dir)
-    if vectors:
-        library.add_vectors(shoot_id, VECTORS_MODEL, vectors)
-    keeps = match_keeps(features["filename"].astype(str), keeps_dir)
-    matched = library.import_keeps(shoot_id, keeps)
+    read_session(output_dir)  # a clear message when the shoot has not been analysed
+    name = args.name or shoot_name(output_dir)
+    photos, matched = import_shoot(output_dir, keeps_dir, library, name)
     keep_files = sum(1 for p in keeps_dir.rglob("*") if p.is_file() and not p.name.startswith("."))
-    print(f"Added '{name}': {len(features)} photos, {matched} keeps "
+    print(f"Added '{name}': {photos} photos, {matched} keeps "
           f"({keep_files} files in {keeps_dir.name}).")
     if matched == 0:
         print("Warning: no keep matched a photo of this shoot. Is it the right keeps folder?")

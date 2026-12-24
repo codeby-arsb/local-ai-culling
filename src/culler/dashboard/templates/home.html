@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local AI Culling</title>
+<style>
+  :root {
+    --bg: #1b1b1b; --panel: #262626; --line: #3a3a3a; --text: #ededed; --muted: #a6a6a6; --warn: #ffb86b;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 7vh 20px 60px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 38px 0 4px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { background: #333; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #ededed; color: #161616; border-color: #ededed; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #fff; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+  input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; flex: 1; min-width: 200px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .bad { color: var(--warn); }
+  progress { width: 100%; height: 8px; accent-color: #ededed; margin: 14px 0 4px; }
+  .numbers { font-variant-numeric: tabular-nums; }
+  ul { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+  li { display: flex; gap: 14px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  li div { flex: 1; min-width: 0; }
+  li b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--muted); background: #141414; padding: 10px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="pick">
+    <h1>Choose the photos to pick from</h1>
+    <p class="muted">Everything happens on this computer. Your photos are never uploaded, moved or changed.</p>
+    <div class="row"><button id="choose" class="primary">Choose a folder…</button></div>
+    <details id="typing">
+      <summary>Paste a folder path instead</summary>
+      <form class="row" id="path-form">
+        <input id="path" aria-label="Folder path" placeholder="/Volumes/Photos/Wedding" spellcheck="false" autocomplete="off">
+        <button>Use this folder</button>
+      </form>
+    </details>
+    <p id="pick-result" role="alert" class="bad"></p>
+  </section>
+
+  <section id="found" hidden>
+    <h1 id="found-name"></h1>
+    <p id="found-text"></p>
+    <div class="row">
+      <button id="found-open" class="primary">Open it</button>
+      <button id="found-go"></button>
+      <button id="found-back">Choose another folder</button>
+    </div>
+    <p id="found-note" class="muted"></p>
+    <p id="found-result" role="alert" class="bad"></p>
+  </section>
+
+  <section id="working" hidden>
+    <h1 id="work-name"></h1>
+    <p id="work-step" role="status"></p>
+    <progress id="bar" max="1"></progress>
+    <p id="work-count" class="muted numbers"></p>
+    <div class="row"><button id="stop">Stop</button></div>
+    <p class="muted">You can close this page and come back. Keep the terminal window open, and the drive with your photos connected.</p>
+  </section>
+
+  <section id="ended" hidden>
+    <h1 id="end-title"></h1>
+    <p id="end-text"></p>
+    <pre id="end-log" hidden></pre>
+    <div class="row"><button id="end-again" class="primary">Try again</button> <button id="end-back">Choose another folder</button></div>
+  </section>
+
+  <section id="shoots" hidden>
+    <h2>Your shoots</h2>
+    <ul id="list"></ul>
+    <p class="muted" id="where"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const count = (n, one) => `${n.toLocaleString()} ${n === 1 ? one : one + 's'}`;
+const show = (name) => { for (const id of ['pick', 'found', 'working', 'ended']) $(id).hidden = id !== name; };
+const OFFLINE = 'No answer. Is the tool still running in the terminal?';
+let folder = null, watching = false, last = null;
+
+async function ask(url, body) {
+  let r;
+  try {
+    r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch { throw new Error(OFFLINE); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.message || 'That did not work.');
+  return d;
+}
+
+async function open(id, result) {
+  try { await ask('/api/home/open', { id }); location.href = '/cull'; } catch (e) { result.textContent = e.message; }
+}
+
+function drawShoots(d) {
+  $('shoots').hidden = !d.shoots.length;
+  $('where').textContent = `Results are saved in ${d.folder}`;
+  $('list').replaceChildren(...d.shoots.map(s => {
+    const li = document.createElement('li'), div = document.createElement('div'), b = document.createElement('button');
+    const when = s.analysed ? new Date(s.analysed).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    const facts = [s.photos != null && count(s.photos, 'photo'), s.picked && `${s.picked} in your set`, when, s.source_missing && 'originals not connected'];
+    div.append(Object.assign(document.createElement('b'), { textContent: s.name }),
+      Object.assign(document.createElement('span'), { className: 'muted', textContent: facts.filter(Boolean).join(' · ') }));
+    b.textContent = 'Open'; b.setAttribute('aria-label', `Open ${s.name}`);
+    b.onclick = () => open(s.id, $('pick-result'));
+    li.append(div, b); return li;
+  }));
+}
+
+async function use(path) {
+  $('pick-result').textContent = '';
+  try { folder = await ask('/api/home/check', { path }); } catch (e) { show('pick'); $('pick-result').textContent = e.message; return; }
+  const known = folder.shoot;
+  $('found-name').textContent = folder.name; $('found-result').textContent = '';
+  $('found-text').textContent = known ? `You've already analysed this folder. It has ${count(folder.photos, 'photo')}${folder.photos === known.photos ? '.' : `, and ${known.photos.toLocaleString()} were analysed last time.`}` : `${count(folder.photos, 'photo')} found.`;
+  $('found-open').hidden = !known;
+  $('found-go').textContent = known ? 'Analyse it again' : 'Analyse these photos'; $('found-go').className = known ? '' : 'primary';
+  $('found-note').textContent = known ? 'If photos were added or removed, analysing again starts your picks for this shoot over.' : 'This is done once per shoot. You can leave it running.';
+  show('found'); (known ? $('found-open') : $('found-go')).focus();
+}
+
+$('choose').onclick = async () => {
+  $('choose').disabled = true; $('pick-result').textContent = '';
+  try { const d = await ask('/api/home/choose', {}); if (d.path) await use(d.path); }
+  catch (e) { $('pick-result').textContent = e.message; $('typing').open = true; $('path').focus(); }
+  $('choose').disabled = false;
+};
+$('path-form').onsubmit = (e) => { e.preventDefault(); use($('path').value); };
+$('found-back').onclick = $('end-back').onclick = () => { show('pick'); $('choose').focus(); };
+$('found-open').onclick = () => open(folder.shoot.id, $('found-result'));
+
+async function analyse() {
+  try { await ask('/api/home/analyse', { path: folder.path }); } catch (e) { show('found'); $('found-result').textContent = e.message; return; }
+  watch(true);
+}
+$('found-go').onclick = analyse;
+$('end-again').onclick = () => folder ? analyse() : show('pick');
+$('stop').onclick = async () => { $('stop').disabled = true; try { await ask('/api/home/stop', {}); } catch {} $('stop').disabled = false; };
+
+const left = (s) => s < 60 ? 'less than a minute left' : `about ${Math.round(s / 60)} min left`;
+async function watch(started) {
+  if (watching) return;
+  watching = true;
+  while (watching) {
+    let j;
+    try { j = await ask('/api/home/progress'); } catch { $('work-count').textContent = OFFLINE; await new Promise(r => setTimeout(r, 2000)); continue; }
+    last = j;
+    if (j.state === 'running') {
+      show('working');
+      $('work-name').textContent = j.name; $('work-step').textContent = `${j.step}…`;
+      if (j.total) $('bar').value = j.done / j.total; else $('bar').removeAttribute('value');
+      $('work-count').textContent = j.total ? `${j.done.toLocaleString()} of ${j.total.toLocaleString()}${j.seconds_left ? `, ${left(j.seconds_left)}` : ''}` : '';
+      await new Promise(r => setTimeout(r, 700));
+      continue;
+    }
+    watching = false;
+    if (j.state === 'finished') { await open(j.id, $('pick-result')); return; }
+    show('ended');
+    $('end-title').textContent = j.state === 'stopped' ? `${j.name}: stopped` : `${j.name}: something went wrong`;
+    $('end-text').textContent = j.state === 'stopped' ? 'Nothing is lost. Starting again reuses the photos already prepared.' : 'The analysis stopped early. Is the drive with your photos still connected?';
+    $('end-log').hidden = j.state === 'stopped'; $('end-log').textContent = (j.log || []).join('\n');
+  }
+}
+
+(async () => {
+  try {
+    const d = await ask('/api/home');
+    drawShoots(d);
+    if (d.job?.state === 'running') watch();
+  } catch (e) { $('pick-result').textContent = e.message; }
+})();
+</script>
+</body>
+</html>

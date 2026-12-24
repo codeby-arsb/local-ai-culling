@@ -130,7 +130,7 @@ class TestDashboard(unittest.TestCase):
                 client = TestClient(fs.app)
 
                 # Index contains rank button, restore button, and exact experimental note
-                home = client.get("/")
+                home = client.get("/grid")
                 self.assertEqual(home.status_code, 200)
                 self.assertIn("Rank by my picks (experimental)", home.text)
                 self.assertIn("Back to capture order", home.text)

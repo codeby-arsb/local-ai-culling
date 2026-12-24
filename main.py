@@ -198,7 +198,7 @@ def main():
 
         from culler.dashboard.feedback_server import run_server
 
-        url = f"http://localhost:{args.port}"
+        url = f"http://localhost:{args.port}/cull"
         logger.info(f"Opening the dashboard at {url} (press Ctrl+C here to stop it)")
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
         run_server(output_dir=output_path, port=args.port)

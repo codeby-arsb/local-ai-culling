@@ -70,6 +70,7 @@
   .tile span { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.75); border-radius: 4px; padding: 3px 7px; font-size: 12px; }
   .wall.unused { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
   .wall.unused img { opacity: .6; }
+  #teach-path { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; flex: 1; min-width: 220px; }
   input[type=number] { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 84px; }
 
   .sheet { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 6vh 20px 40px; }
@@ -89,22 +90,34 @@
 <div id="problem" role="alert" hidden></div>
 
 <main id="start" class="sheet"><div>
+  <p><a href="/">All shoots</a></p>
   <h1 id="start-title">Loading the shoot…</h1>
   <p id="start-sub" class="muted"></p>
   <div id="start-ready" hidden>
-    <div class="row"><button id="go" class="primary">Start culling</button></div>
     <div id="auto">
-      <h2>Or let it pick for you</h2>
-      <p>Skip culling: say how many photos you need. It picks a varied set from the whole shoot, then you swap any you don't like.</p>
+      <h2>Let it pick for you</h2>
+      <p>Say how many photos you need. It picks a varied set from the whole shoot, then you check only those and swap any you don't like.</p>
       <form class="row" id="auto-form">
         <label for="auto-target">How many?</label>
         <input id="auto-target" type="number" min="1" step="1" value="20" required>
-        <button id="auto-go">Pick for me</button>
+        <button id="auto-go" class="primary">Pick for me</button>
         <button id="auto-open" type="button" hidden></button>
       </form>
       <p id="auto-result" class="result" role="status"></p>
       <p class="muted">It learns from photos you kept on earlier shoots. Tested on six shoots, about 1 in 3 of its picks were photos the photographer had kept (1 in 5 for random picks), so expect to swap some.</p>
     </div>
+    <h2>Or cull it yourself</h2>
+    <p>Go through every moment and keep the frames you like. It's quick with the number keys.</p>
+    <div class="row"><button id="go">Start culling</button></div>
+    <h2>Already culled this shoot?</h2>
+    <p>Show it the photos you kept, and it learns your taste for the next shoots. This helps far more than swapping single photos.</p>
+    <div class="row"><button id="teach">Choose the folder with your keeps…</button></div>
+    <form class="row" id="teach-form" hidden>
+      <input id="teach-path" aria-label="Path of the folder with your keeps" placeholder="Paste the folder's path" spellcheck="false" autocomplete="off">
+      <button>Learn from it</button>
+    </form>
+    <p class="muted">The folder should hold copies with the same file names, from the whole shoot: every photo that isn't in it counts as not kept.</p>
+    <p id="teach-result" class="result" role="status"></p>
     <div id="keys-home"></div>
     <details id="test">
       <summary>Compare with your usual way</summary>
@@ -117,7 +130,7 @@
 </div></main>
 
 <template id="keys">
-  <h2>How it works</h2>
+  <h2>Culling keys</h2>
   <p>You see one moment at a time: every frame of a burst together. Pick the one you want and the rest are set aside.</p>
   <div class="keys">
     <span><kbd>1</kbd> to <kbd>9</kbd></span><span>Keep that frame, set the others aside, go on. Clicking a photo does the same.</span>
@@ -155,6 +168,7 @@
 </div>
 
 <main id="done" class="sheet" hidden><div>
+  <p><a href="/">All shoots</a></p>
   <h1 id="done-title"></h1>
   <p id="done-sub" class="muted"></p>
   <div class="figures" id="figures"></div>
@@ -181,8 +195,8 @@
     <label for="stars">Give them</label>
     <select id="stars"><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select>
   </div>
-  <div class="row"><button id="copy">Copy to a folder</button></div>
-  <p class="muted">Makes starred copies in the shoot's output folder. DNG and PNG files are copied too, but can't be given stars yet.</p>
+  <div class="row"><button id="copy" class="primary">Copy to a folder</button> <button id="show-folder" hidden>Open that folder</button></div>
+  <p class="muted">Makes starred copies, ready to import into Lightroom or any other app. DNG and PNG files are copied too, but can't be given stars yet.</p>
   <p id="copy-result" class="result" role="status"></p>
   <div id="raw-block">
     <div class="row"><button id="rate">Star the RAW files where they are</button></div>
@@ -196,7 +210,7 @@
     <h1 id="set-title"></h1><span id="set-sub" class="muted"></span>
     <span class="space"></span>
     <button id="check" class="primary"></button>
-    <button id="set-done">Copy, rate or change the number</button>
+    <button id="set-done">Use these photos</button>
   </header>
   <div class="wall" id="chosen"></div>
   <h2 id="unused-title"></h2>
@@ -205,8 +219,11 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const img = (name, mode) => `/api/images/${encodeURIComponent(name)}?mode=${mode}`;
-const full = (name) => `/api/cull/full/${encodeURIComponent(name)}`;
+// Every request names its shoot, so a page left open never shows or changes another one.
+let shootId = '';
+const img = (name, mode) => `/api/images/${encodeURIComponent(name)}?mode=${mode}&s=${shootId}`;
+const full = (name) => `/api/cull/full/${encodeURIComponent(name)}?s=${shootId}`;
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shoot': shootId }, body: JSON.stringify(body) });
 const count = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 let moments = [], all = [], cullList = [], at = 0, marks = new Set(), history = [];
@@ -228,7 +245,7 @@ async function send() {
   sending = true;
   while (queue.length) {
     try {
-      const r = await fetch(queue[0].url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(queue[0].body) });
+      const r = await post(queue[0].url, queue[0].body);
       if (r.status === 409) { queue.length = 0; problem((await r.json()).message); break; }
       if (!r.ok) throw new Error();
       queue.shift(); problem('');
@@ -263,7 +280,7 @@ async function load() {
     $('start-sub').textContent = e.message || 'Is the tool still running in the terminal?';
     return;
   }
-  all = data.moments; cullList = moments = all; shoot = data.shoot; activeSeconds = data.active_seconds;
+  all = data.moments; cullList = moments = all; shoot = data.shoot; shootId = data.id; activeSeconds = data.active_seconds;
   document.title = `${shoot} · Cull by moment`;
   $('start-title').textContent = shoot;
   $('start-sub').textContent = `${count(photosIn(all), 'photo')} in ${count(all.length, 'moment')}`;
@@ -278,12 +295,12 @@ async function load() {
     $('second-half').textContent = `Cull only the second half here: ${names(all.slice(half))}`;
   } else $('test').hidden = true;
   $('start-ready').hidden = false;
-  $('go').focus();
+  if (begun) $('go').focus(); else $('auto-target').select();
   try {
-    const d = await (await fetch('/api/cull/set')).json();
+    const d = await (await fetch(`/api/cull/set?s=${shootId}`)).json();
     if (d.set && d.set.pool === 'all') {
       theSet = d.set;
-      $('auto-target').value = theSet.target; $('auto-go').textContent = 'Pick again';
+      $('auto-target').value = theSet.target; $('auto-go').textContent = 'Pick again'; $('auto-go').className = '';
       $('auto-open').hidden = false; $('auto-open').className = 'primary'; $('auto-open').textContent = `Open my set (${setSize()})`;
     }
   } catch {}
@@ -353,9 +370,11 @@ function draw() {
 
   const left = moments.filter(x => !decided(x)).length;
   $('where').innerHTML = '';
-  $('where').append(Object.assign(document.createElement('b'), { textContent: `${mode === 'set' ? 'Look-alikes' : 'Moment'} ${(at + 1).toLocaleString()}` }), ` of ${moments.length.toLocaleString()}`);
+  // In a set picked from the whole shoot, only the groups with a pick need checking.
+  const list = mode === 'set' && theSet.pool === 'all' ? moments.filter(hasPick) : moments, nth = list.indexOf(m) + 1;
+  $('where').append(Object.assign(document.createElement('b'), { textContent: nth ? `${mode === 'set' ? 'Pick' : 'Moment'} ${nth.toLocaleString()}` : 'Not picked' }), nth ? ` of ${list.length.toLocaleString()}` : '');
   $('names').textContent = mode === 'set' ? `${setSize()} in your set, aiming for about ${theSet.target}` : many ? `${m.frames.length} frames` : m.frames[0].filename;
-  $('fill').style.width = `${100 * (moments.length - left) / moments.length}%`;
+  $('fill').style.width = `${100 * (list.length - left) / list.length}%`;
 }
 function frame(f, n, face) {
   const el = document.createElement('button');
@@ -499,7 +518,7 @@ function showDone() {
   const figure = (value, label) => { const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: value }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('figures').append(d); };
   figure(kept.toLocaleString(), 'kept');
   figure(frames.filter(f => f.decision === 'REJECT').length.toLocaleString(), 'set aside');
-  waitForSaves().then(() => fetch('/api/cull/moments')).then(r => r.json()).then(d => {
+  waitForSaves().then(() => fetch(`/api/cull/moments?s=${shootId}`)).then(r => r.json()).then(d => {
     const s = d.active_seconds; if (!s || !seen) return;
     figure(s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`, 'time deciding');
     figure((seen / s * 60).toFixed(0), 'photos per minute');
@@ -507,6 +526,7 @@ function showDone() {
 }
 // ---- The final set: look-alikes side by side, one suggestion marked ----
 const setFrames = () => theSet.groups.flatMap(g => g.frames);
+const hasPick = (g) => g.frames.some(f => f.suggested);
 const setSize = () => setFrames().filter(f => f.decision === 'KEEP').length;
 function saveGroup(g) {
   push('/api/cull/set/choose', {
@@ -518,7 +538,7 @@ async function prepareSet(liked) {
   $('narrow').hidden = liked < 2; $('target').max = liked || '';
   $('which-row').hidden = true; $('open-set').hidden = true; $('suggest-result').textContent = '';
   await waitForSaves();
-  let d; try { d = await (await fetch('/api/cull/set')).json(); } catch { return; }
+  let d; try { d = await (await fetch(`/api/cull/set?s=${shootId}`)).json(); } catch { return; }
   theSet = d.set;
   if (!theSet) { $('target').value = Math.max(1, Math.round(liked / 2)); return; }
   const n = setSize();
@@ -538,7 +558,7 @@ async function makeSet(button, result, target, pool) {
   button.disabled = true; result.className = 'result'; result.textContent = 'Comparing your photos…';
   try {
     await waitForSaves();
-    const r = await fetch('/api/cull/set/suggest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target, pool }) });
+    const r = await post('/api/cull/set/suggest', { target, pool });
     const d = await r.json();
     if (!r.ok) throw new Error(d.message);
     result.textContent = '';
@@ -557,7 +577,7 @@ function showSet() {
   const n = setSize(), left = moments.filter(m => !m.reviewed).length, unused = setFrames().length - n;
   $('set-title').textContent = `Your set: ${count(n, 'photo')}`;
   $('set-sub').textContent = `You asked for about ${theSet.target}${theSet.pool === 'all' ? ', picked from the whole shoot' : ''}.` + (left ? '' : ' All checked.');
-  $('check').textContent = left === moments.length ? 'Check them one by one' : left ? `Carry on checking (${left} left)` : 'Go through them again';
+  $('check').textContent = left === moments.filter(m => theSet.pool !== 'all' || hasPick(m)).length ? 'Check them one by one' : left ? `Carry on checking (${left} left)` : 'Go through them again';
   $('unused-title').textContent = !unused ? '' : theSet.pool === 'all' ? `Not picked (${unused})` : `Good, but not used (${unused})`;
   const tile = (g, f, label) => {
     const b = document.createElement('button'); b.className = 'tile'; b.title = f.filename;
@@ -571,6 +591,27 @@ function showSet() {
   $('unused').replaceChildren(...pick(false, () => ''));
 }
 
+// ---- Learning from a folder of keeps ----
+async function teach(path) {
+  const out = $('teach-result');
+  out.className = 'result'; out.textContent = 'Comparing with your photos…'; $('teach').disabled = true;
+  try {
+    const r = await post('/api/cull/teach', { path }), d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    out.textContent = `Learned from ${count(d.kept, 'keep')} out of ${count(d.photos, 'photo')}. ` +
+      `Before learning, ${d.agreed} of the ${d.picked} photos it would have picked were ones you kept (about ${d.expected} by luck). ` +
+      `It now knows your taste from ${count(d.shoots, 'shoot')}.`;
+  } catch (e) { out.className = 'result bad'; out.textContent = e.message || 'That did not work. Is the tool still running in the terminal?'; }
+  $('teach').disabled = false;
+}
+$('teach').onclick = async () => {
+  const r = await post('/api/home/choose', {}).catch(() => null), d = r && await r.json().catch(() => ({}));
+  if (r?.ok) { if (d.path) teach(d.path); return; }
+  $('teach-form').hidden = false; $('teach-path').focus();
+  $('teach-result').className = 'result bad'; $('teach-result').textContent = d?.message || 'The folder window could not be opened.';
+};
+$('teach-form').onsubmit = (e) => { e.preventDefault(); teach($('teach-path').value); };
+
 const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
 $('finish').onclick = finish;
 $('help').onclick = () => { enter('cull', cullList); visible('start'); };
@@ -579,15 +620,17 @@ $('to-undecided').onclick = () => open(moments.findIndex(m => !decided(m)));
 try { $('stars').value = localStorage.getItem('cull-stars') || '1'; } catch {}
 $('stars').onchange = () => { try { localStorage.setItem('cull-stars', $('stars').value); } catch {} };
 
+const handOverChoice = () => ({ stars: +$('stars').value, which: $('which-row').hidden ? 'liked' : $('which').value });
 async function handOver(button, result, url, busy, describe) {
   for (const b of [$('copy'), $('rate')]) b.disabled = true;
   result.className = 'result'; result.textContent = busy;
   try {
     await waitForSaves();
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stars: +$('stars').value, which: $('which-row').hidden ? 'liked' : $('which').value }) });
+    const r = await post(url, handOverChoice());
     const d = await r.json();
     if (!r.ok) throw new Error(d.message);
     result.textContent = describe(d).filter(Boolean).join(' ');
+    if (button === $('copy')) $('show-folder').hidden = false;
   } catch (e) {
     result.className = 'result bad';
     result.textContent = e.message || 'That did not work. Is the tool still running in the terminal?';
@@ -601,6 +644,11 @@ $('copy').onclick = () => handOver($('copy'), $('copy-result'), '/api/cull/copy-
   d.missing && `${count(d.missing, 'original')} not found. Is the drive connected?`,
   d.no_longer_keepers && `${count(d.no_longer_keepers, 'photo')} in that folder ${d.no_longer_keepers === 1 ? 'is' : 'are'} no longer a keeper; delete by hand if you like.`,
 ]);
+$('show-folder').onclick = async () => {
+  const r = await post('/api/cull/show-folder', handOverChoice()).catch(() => null);
+  if (!r?.ok) { $('copy-result').className = 'result bad'; $('copy-result').textContent = r ? (await r.json()).message : 'The folder could not be opened.'; }
+};
+$('which').onchange = () => { $('show-folder').hidden = true; $('copy-result').textContent = ''; };
 $('rate').onclick = () => handOver($('rate'), $('rate-result'), '/api/cull/rate-originals', 'Writing stars…', d => [
   `Starred ${count(d.rated, 'RAW file')}.`,
   d.skipped_existing && `${count(d.skipped_existing, 'photo')} skipped because another app's .xmp file is already there.`,

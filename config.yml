@@ -22,6 +22,11 @@ export:
   mode: hardlink
   prefix_rank: false
 
+# Where the home page saves its results, one folder per shoot. Empty = Local AI Culling
+# in your Pictures folder.
+shoots:
+  folder:
+
 # Aesthetic score: how good a photo looks in general, from a model that runs on this
 # computer. Only helps "Rank by my picks"; never rejects. Needs the extra packages in
 # requirements-aesthetic.txt. auto = use it when they are installed and there is a GPU,

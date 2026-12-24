@@ -223,3 +223,72 @@ class TestDashboardUsesLibrary(unittest.TestCase):
                 fs.sync_taste_library(new)
             self.assertIsNone(fs._SHOOT_ID)
             self.assertEqual(TasteLibrary().shoots(), [])
+
+
+class TestLearningOnThePage(unittest.TestCase):
+    """Checked picks and a folder of keeps both reach the taste library."""
+
+    _output = TestDashboardUsesLibrary._output
+
+    def setUp(self):
+        super().setUp()
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.tmp = Path(self._dir.name)
+        self.out = self._output(self.tmp, "s", 1, "id-s")
+        previous = fs._OUTPUT_DIR
+        self.addCleanup(lambda: setattr(fs, "_OUTPUT_DIR", previous))
+        fs.open_shoot(self.out)
+        self.client = TestClient(fs.app)
+
+    def _known(self):
+        rows = TasteLibrary().training_rows()
+        return dict(zip(rows["filename"], rows["is_keep"]))
+
+    def _choose(self, group, chosen, reviewed=True):
+        r = self.client.post("/api/cull/set/choose", json={
+            "frames": [f["filename"] for f in group["frames"]], "chosen": chosen, "reviewed": reviewed})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def _group(self):
+        data = self.client.post("/api/cull/set/suggest", json={"target": 5, "pool": "all"}).json()
+        group = next(g for g in data["set"]["groups"]
+                     if any(f["suggested"] for f in g["frames"]) and len(g["frames"]) > 2)
+        pick = next(f["filename"] for f in group["frames"] if f["suggested"])
+        return group, pick, [f["filename"] for f in group["frames"] if not f["suggested"]]
+
+    def test_a_swap_is_learned_and_undone(self):
+        group, pick, others = self._group()
+        self.assertEqual(self._known(), {})  # the tool's own picks teach it nothing
+        self._choose(group, [others[0]])
+        self.assertEqual(self._known(), {others[0]: 1, pick: 0})  # other look-alikes are left out
+        self._choose(group, [])
+        self.assertEqual(self._known(), {pick: 0, **dict.fromkeys(others, 0)})
+        self._choose(group, [pick], reviewed=False)
+        self.assertEqual(self._known(), {})
+
+    def test_culling_by_hand_outranks_a_swap(self):
+        group, pick, others = self._group()
+        fs.save_decisions([(pick, "REVIEW", "KEEP")])
+        self._choose(group, [others[0]])
+        self.assertEqual(self._known(), {pick: 1, others[0]: 1})
+
+    def test_teach_from_a_folder(self):
+        keeps = self.tmp / "s_my_keeps"
+        keeps.mkdir()
+        teach = lambda p: self.client.post("/api/cull/teach", json={"path": str(p)})  # noqa: E731
+        self.assertEqual(teach(keeps).status_code, 400)  # empty: must not mark everything as not kept
+        self.assertEqual(self._known(), {})
+        for i in range(12):
+            (keeps / f"s_{i:03d}.png").write_bytes(b"x")
+        r = teach(keeps)
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertEqual((d["photos"], d["kept"], d["picked"], d["shoots"]), (60, 12, 20, 1))
+        self.assertLessEqual(d["agreed"], 12)
+        self.assertEqual((len(self._known()), sum(self._known().values())), (60, 12))
+        # What the folder says is not changed by later swaps
+        group, pick, others = self._group()
+        before = self._known()
+        self._choose(group, [others[0]])
+        self.assertEqual(self._known(), before)

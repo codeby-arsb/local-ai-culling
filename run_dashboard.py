@@ -1,4 +1,6 @@
 import sys
+import threading
+import webbrowser
 from pathlib import Path
 
 # Add src to path
@@ -32,8 +34,8 @@ if __name__ == "__main__":
         "--output",
         "-o",
         type=str,
-        default="output",
-        help="Path to the output directory",
+        default=None,
+        help="Open the shoot in this output folder. Without it, the home page opens in your browser",
     )
     parser.add_argument(
         "--port",
@@ -44,15 +46,15 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    output_dir = Path(args.output)
-    if not output_dir.exists():
-        print(
-            f"Error: {output_dir}/ directory not found. Please run the main pipeline first."
-        )
+    output_dir = Path(args.output) if args.output else None
+    if output_dir is not None and not output_dir.exists():
+        print(f"Error: {output_dir}/ directory not found. Start without --output to choose your photos.")
         sys.exit(1)
 
     AppConfig.load(str(Path(__file__).resolve().parent / "config.yml"))
-    print(f"Cull by moment:  http://localhost:{args.port}/cull")
-    print(f"Dashboard:       http://localhost:{args.port}")
-    print("Press Ctrl+C to stop.", flush=True)
+    url = f"http://localhost:{args.port}"
+    print(f"Open {url if output_dir is None else url + '/cull'} in your browser.")
+    print("Keep this window open while you use it. Press Ctrl+C to stop.", flush=True)
+    if output_dir is None:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     run_server(output_dir=output_dir, port=args.port)

@@ -229,6 +229,7 @@ def score_images(paths: Sequence[str], vectors: Optional[Dict[str, np.ndarray]] 
     import torch
     from safetensors.torch import load_file
 
+    logger.info(f"Aesthetic score: 0/{len(paths)} photos")
     device = pick_device()
     dtype = torch.float32 if device == "cpu" else torch.float16
     model = _build_model()

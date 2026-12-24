@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Home page**: `python run_dashboard.py` opens a page to choose a folder of photos, follow or stop the analysis, and go back to earlier shoots. Each shoot is saved in its own folder in `Pictures/Local AI Culling` (`shoots.folder` in `config.yml` or `$CULLER_SHOOTS_DIR`). The grid view moved from `/` to `/grid`.
+- **Learn from a folder of keeps** on the culling page, for shoots culled in another app. It first shows how many of the tool's own 20 picks were kept.
+- Picks you check in a "Pick for me" set are saved in the taste library: photos used are keeps, picks swapped out are not. Shoots taught from a keeps folder and photos culled by hand are left as they are.
+- "Open that folder" after copying photos.
 - **Cull by moment** (`/cull`, `culler.cull`): shows each burst as one moment with face close-ups lined up, and keeps a frame with one key press. Includes undo, synchronised full-size zoom (using the JPEG stored in RAW files), saving that survives a stopped server, and a timer for comparing with your usual way. It shows no AI hints: on 258 one-keep bursts they were about as good as a coin flip.
 - **Pick for me**: a varied set picked from the whole shoot without culling first; you check only the picks. It ranks by face numbers plus what the photos show, learned from earlier shoots (the taste library now also stores the aesthetic model's description of each photo). On six shoots 42 of 120 picks were keeps, against 23 for random varied picks and 32 for the face numbers alone.
 - **Suggest my set**: after culling, say about how many photos you would use and get a varied suggestion (one per burst first, then photos that look different), then swap photos within groups of look-alikes. The set can be copied to `FINAL/` or given stars on its own. Every swap is saved in the output folder so the ranking can learn from it later. On six shoots it covered 194 of 519 kept moments, against 154 for the best scores alone.
@@ -23,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
 
 ### Fixed
+- The culling page reads each shoot's photo details once instead of at every step, which was slow on large shoots.
+- A page left open on one shoot can no longer save choices to, or show photos of, another shoot opened later. Requests sent by other websites are refused.
+- Shoots are named after the folder you choose, not after the subfolder of the first photo.
 - Opening the dashboard on a shoot imported from a keeps folder no longer replaces the imported keeps in the taste library with older dashboard decisions.
 - Culling times of an earlier shoot no longer count towards a new shoot analysed into the same output folder.
 - Re-running on the same output folder no longer empties `KEEP/`.

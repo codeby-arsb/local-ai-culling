@@ -28,33 +28,35 @@ def _faces(meta: Dict[str, Any]) -> List[List[float]]:
     return sorted([[round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)] for x1, y1, x2, y2 in boxes])
 
 
-def load_moments(output_dir: Path, decisions: Dict[str, str]) -> List[Dict[str, Any]]:
+_shoot_cache: Dict[str, Tuple[int, List[List[Dict[str, Any]]]]] = {}
+
+
+def _shoot_frames(output_dir: Path) -> List[List[Dict[str, Any]]]:
     """
-    Moments in capture order (filename order for outputs analysed before capture time was
-    saved), each with its frames. decisions holds the latest decision per filename.
+    Every moment's frames in order, without decisions. Read once per analysis: a large
+    shoot has thousands of small metadata files, and the page asks after every step.
     """
-    with open(output_dir / "final_export.csv", newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
+    export_csv = output_dir / "final_export.csv"
+    written = export_csv.stat().st_mtime_ns  # the last file an analysis writes about photos
+    cached = _shoot_cache.get(str(export_csv))
+    if cached and cached[0] == written:
+        return cached[1]
 
     groups: Dict[str, List[Dict[str, Any]]] = {}
-    for row in rows:
-        name = row["Filename"]
+    for name, row in known_photos(output_dir).items():
         meta_path = output_dir / ".internal" / "metadata" / f"{name}.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
         image = meta.get("image") or {}
-        decision = decisions.get(name)
-        frame = {
+        groups.setdefault(row.get("Duplicate Group") or f"single:{name}", []).append({
             "filename": name,
             "width": image.get("width") or 3,
             "height": image.get("height") or 2,
             "faces": _faces(meta),
-            "decision": decision if decision in (KEEP, REJECT) else None,
             "_time": meta.get("capture_time") or "",
-        }
-        groups.setdefault(row.get("Duplicate Group") or f"single:{name}", []).append(frame)
+        })
 
     all_timed = all(fr["_time"] for frames in groups.values() for fr in frames)
 
@@ -63,10 +65,22 @@ def load_moments(output_dir: Path, decisions: Dict[str, str]) -> List[Dict[str, 
 
     moments = [sorted(frames, key=order) for frames in groups.values()]
     moments.sort(key=lambda frames: order(frames[0]))
-    return [
-        {"frames": [{k: v for k, v in fr.items() if k != "_time"} for fr in frames]}
-        for frames in moments
-    ]
+    _shoot_cache.clear()  # one shoot is open at a time
+    _shoot_cache[str(export_csv)] = (written, moments)
+    return moments
+
+
+def load_moments(output_dir: Path, decisions: Dict[str, str]) -> List[Dict[str, Any]]:
+    """
+    Moments in capture order (filename order for outputs analysed before capture time was
+    saved), each with its frames. decisions holds the latest decision per filename.
+    """
+    def frame(fr):
+        decision = decisions.get(fr["filename"])
+        return {**{k: v for k, v in fr.items() if k != "_time"},
+                "decision": decision if decision in (KEEP, REJECT) else None}
+
+    return [{"frames": [frame(fr) for fr in frames]} for frames in _shoot_frames(output_dir)]
 
 
 def known_photos(output_dir: Path) -> Dict[str, Dict[str, str]]:

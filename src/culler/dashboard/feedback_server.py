@@ -4,11 +4,11 @@ import json
 import logging
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, Iterable, Tuple
+from typing import Dict, Iterable, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -19,6 +19,7 @@ from culler.ai.aesthetic import MODEL_ID as VECTORS_MODEL, load_vectors
 from culler.cull.final_set import CHOICES_FILENAME, SET_FILENAME
 from culler.cull.moments import TIMING_FILENAME
 from culler.dashboard.cull_api import router as cull_router
+from culler.dashboard.home import folder_id, router as home_router, shoot_name
 from culler.engine.io.preview import PREVIEW_INDEX_NAME, thumbnail_path_for
 from culler.ranking.__main__ import load_pipeline_features
 from culler.engine.config import AppConfig
@@ -33,6 +34,33 @@ app = FastAPI(title="Local AI Culling Feedback Server")
 # dashboard by pointing its own domain name at 127.0.0.1.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 app.include_router(cull_router)
+app.include_router(home_router)
+
+
+@app.middleware("http")
+async def refuse_strays(request: Request, call_next):
+    """
+    Refuses changes sent by another website, and changes from a page that still shows a
+    different shoot than the open one (two tabs), so a choice never lands in the wrong shoot.
+    """
+    if request.method not in ("GET", "HEAD"):
+        origin = request.headers.get("origin")
+        if origin and origin != f"{request.url.scheme}://{request.headers.get('host')}":
+            return JSONResponse({"message": "Requests from other websites are refused."}, status_code=403)
+    path = request.url.path
+    if _OUTPUT_DIR is None and path.startswith(("/api/cull/", "/api/images/")):
+        return JSONResponse({"message": "No shoot is open. Choose one on the home page."}, status_code=404)
+    shown = request.headers.get("x-shoot") or request.query_params.get("s")
+    if shown and _OUTPUT_DIR is not None and shown != folder_id(Path(_OUTPUT_DIR)):
+        return JSONResponse(
+            {"message": "Another shoot was opened in a different tab, so this was not saved. "
+                        "Open this shoot again from the home page."}, status_code=409)
+    response = await call_next(request)
+    if not shown and path.startswith(("/api/cull/full/", "/api/images/")):
+        # Cameras reuse file names, so without the shoot in the address a remembered
+        # picture could belong to the shoot that was open before.
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 # We will mount static directories later inside the run_server function
 # to ensure we use the correct dynamic output_dir path.
@@ -79,7 +107,7 @@ def sync_taste_library(output_dir: Path) -> None:
         features_df = load_pipeline_features(output_dir)
         shoot_id = session["dataset_id"]
         library.add_shoot(
-            shoot_id, session.get("dataset_name") or output_dir.name, features_df,
+            shoot_id, shoot_name(output_dir), features_df,
             source=SOURCE_DASHBOARD,
         )
         imported = any(s.shoot_id == shoot_id and s.source == SOURCE_IMPORT for s in library.shoots())
@@ -93,6 +121,34 @@ def sync_taste_library(output_dir: Path) -> None:
         logger.info(f"Taste library: {library.path} ({len(library.shoots())} shoots)")
     except Exception as e:
         logger.warning(f"Taste library not updated for this shoot: {e}")
+
+
+def learn_from_group(frames: Sequence[str], suggested: Sequence[str], chosen: Sequence[str], reviewed: bool) -> None:
+    """
+    Teaches the taste library what one checked group of look-alikes says: the photos used
+    are keeps; the tool's own picks that were swapped out, and groups where nothing was
+    used, are not. A look-alike passed over for a better one says little, so it is left out.
+    Photos culled by hand and shoots taught from a keeps folder already say more.
+    """
+    library = _taste_library()
+    if library is None or not _SHOOT_ID:
+        return
+    try:
+        if any(s.shoot_id == _SHOOT_ID and s.source == SOURCE_IMPORT for s in library.shoots()):
+            return
+        by_hand = _latest_feedback_decisions(Path(_OUTPUT_DIR))
+        learned = {}
+        for fn in frames:
+            if fn in by_hand:
+                continue
+            learned[fn] = UNDONE
+            if reviewed and fn in chosen:
+                learned[fn] = "KEEP"
+            elif reviewed and (fn in suggested or not chosen):
+                learned[fn] = "REJECT"
+        library.record_decisions(_SHOOT_ID, learned)
+    except Exception as e:
+        logger.warning(f"Could not save the choice to the taste library: {e}")
 
 
 def photo_vectors_by_name(output_dir: Path) -> Dict[str, np.ndarray]:
@@ -613,7 +669,7 @@ def _source_paths(output_dir: Path) -> Dict[str, str]:
     return mapping
 
 
-@app.get("/")
+@app.get("/grid")
 def serve_index():
     # Serve index.html directly
     html_path = Path(__file__).parent / "templates" / "index.html"
@@ -694,14 +750,25 @@ def manage_session(output_dir: Path):
         logger.error(f"Failed to write feedback_session.json: {e}")
 
 
-def run_server(output_dir: Path, port: int = 8000):
+def open_shoot(output_dir: Path) -> None:
+    """Makes this the shoot every page works on."""
     global _OUTPUT_DIR
     _OUTPUT_DIR = output_dir
-
-    # 1. Manage session (archive old data if dataset changed)
+    # Archive old data if the folder's dataset changed
     manage_session(output_dir)
     sync_taste_library(output_dir)
 
+
+def run_server(output_dir: Optional[Path] = None, port: int = 8000):
+    """Starts with this shoot open, or with only the home page when there is none."""
+    if output_dir is not None:
+        open_shoot(output_dir)
+        _mount_exports(output_dir)
+    logger.info(f"Home page: http://localhost:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="error")
+
+
+def _mount_exports(output_dir: Path) -> None:
     # Mount previews statically from visual export folders
     for folder in ["keep_preview", "review_preview", "reject_preview"]:
         folder_path = output_dir / folder
@@ -710,8 +777,4 @@ def run_server(output_dir: Path, port: int = 8000):
                 f"/{folder}", StaticFiles(directory=str(folder_path)), name=folder
             )
         else:
-            logger.warning(f"Preview directory {folder_path} not found.")
-
-    logger.info(f"Starting feedback server on http://localhost:{port}")
-    logger.info(f"Cull moment by moment (new): http://localhost:{port}/cull")
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="error")
+            logger.debug(f"Preview directory {folder_path} not found.")

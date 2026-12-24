@@ -2,6 +2,9 @@
 
 import json
 import logging
+import os
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal
@@ -17,6 +20,8 @@ from culler.ai.aesthetic import load_vectors
 from culler.cull import final_set as fin
 from culler.cull import moments as mo
 from culler.cull.ratings import copy_keepers, rate_originals
+from culler.dashboard.home import Folder, folder_id, shoot_name
+from culler.taste.library import match_keeps
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -71,13 +76,10 @@ def cull_page():
 def get_moments():
     output_dir = _output_dir()
     if not (output_dir / "final_export.csv").exists():
-        return _error("This folder has no analysed shoot yet. Run main.py on it first.", 404)
-    try:
-        shoot = json.loads((output_dir / "session.json").read_text(encoding="utf-8")).get("dataset_name")
-    except (OSError, ValueError):
-        shoot = None
+        return _error("This folder has no analysed shoot yet. Choose your photos on the home page.", 404)
     return {
-        "shoot": shoot or output_dir.name,
+        "id": folder_id(output_dir),
+        "shoot": shoot_name(output_dir),
         "moments": mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir)),
         "active_seconds": mo.active_seconds(output_dir),
     }
@@ -208,6 +210,17 @@ def _set_payload() -> Dict[str, Any]:
     }
 
 
+def _pick(frames: List[Dict[str, Any]], target: int):
+    names = [f["filename"] for f in frames]
+    bursts = [f["burst"] for f in frames]
+    vectors, from_model = _photo_vectors(names)
+    scores = _server().scores_from_earlier_shoots(_output_dir())
+    suggested = fin.suggest(
+        names, bursts, [scores.get(n, np.nan) for n in names], vectors if from_model else None, target
+    )
+    return names, bursts, vectors, suggested
+
+
 @router.get("/api/cull/set")
 def get_set():
     return _set_payload()
@@ -219,14 +232,8 @@ def suggest_set(body: Target):
     frames = _pool_frames(body.pool)
     if not frames:
         return _error("No keepers yet." if body.pool == "liked" else "No photos to choose from.", 400)
-    names = [f["filename"] for f in frames]
-    bursts = [f["burst"] for f in frames]
-    vectors, from_model = _photo_vectors(names)
-    scores = _server().scores_from_earlier_shoots(_output_dir())
-    target = min(body.target, len(names))
-    suggested = fin.suggest(
-        names, bursts, [scores.get(n, np.nan) for n in names], vectors if from_model else None, target
-    )
+    target = min(body.target, len(frames))
+    names, bursts, vectors, suggested = _pick(frames, target)
     groups = fin.group_lookalikes(names, bursts, vectors, suggested)
     picked = set(suggested)
     fin.save_set(_output_dir(), {
@@ -265,7 +272,45 @@ def choose(body: SetChoice):
         "reviewed": body.reviewed,
         "active_ms": round(body.active_ms),
     })
+    _server().learn_from_group(group["frames"], group["suggested"], group["chosen"], body.reviewed)
     return {"saved": True}
+
+
+# --- learning from a shoot culled elsewhere -------------------------------------------
+
+
+@router.post("/api/cull/teach")
+def teach(body: Folder):
+    """
+    Learns from a folder holding copies of the photos the photographer kept. First compares
+    them with what the tool would have picked, which is a fair test: picks for a shoot
+    never use what is known about that shoot.
+    """
+    output_dir = _output_dir()
+    keeps_dir = Path(body.path.strip().strip("'\"")).expanduser()
+    if not body.path.strip() or not keeps_dir.is_dir():
+        return _error("That folder can't be found. If it's on an external drive, is the drive connected?", 400)
+    photos = list(mo.known_photos(output_dir))
+    keeps = set(match_keeps(photos, keeps_dir))
+    if not keeps:
+        return _error("None of the photos in that folder belong to this shoot. "
+                      "They are matched by file name, so renamed copies are not found.", 400)
+    if len(keeps) == len(photos):
+        return _error("Every photo of this shoot is in that folder. Choose a folder with only the ones you kept.", 400)
+    frames = _pool_frames("all")
+    target = min(20, len(frames))
+    picks = _pick(frames, target)[3] if frames else []
+    library = _server()._taste_library()
+    if library is None:
+        return _error("Learning is switched off (taste.enabled in config.yml).", 400)
+    from culler.taste.__main__ import import_shoot  # imports the server, so not at the top
+
+    _, matched = import_shoot(output_dir, keeps_dir, library, shoot_name(output_dir))
+    return {
+        "photos": len(photos), "kept": matched, "picked": len(picks),
+        "agreed": len(keeps & set(picks)), "expected": round(len(picks) * len(keeps) / len(photos)),
+        "shoots": sum(s.keeps > 0 for s in library.shoots()),
+    }
 
 
 # --- handing over ------------------------------------------------------------------
@@ -307,3 +352,19 @@ def copy(body: Finish):
         return {**copy_keepers(keepers, folder, body.stars), "folder": str(folder.resolve())}
     except OSError as e:
         return _error(str(e), 500)
+
+
+@router.post("/api/cull/show-folder")
+def show_folder(body: Finish):
+    """Opens the folder with the copies in Finder, Explorer or the like."""
+    folder = _output_dir() / (SET_FOLDER if body.which == "set" else KEEPERS_FOLDER)
+    if not folder.is_dir():
+        return _error("Copy the photos first.", 400)
+    try:
+        if sys.platform == "win32":
+            os.startfile(folder)
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+    except OSError as e:
+        return _error(f"Could not open the folder: {e}", 500)
+    return {"opened": str(folder)}

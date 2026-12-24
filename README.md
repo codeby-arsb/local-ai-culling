@@ -28,11 +28,11 @@ This project started as an attempt to do that work locally. It is built and test
 
 - **It does not choose your keepers.** Earlier versions tried to pick the best frame in each burst automatically. On real shoots that did no better than picking at random, so it was removed. Every `REVIEW` photo still needs your eye.
 - **It does not judge taste.** Composition, light, mood and borderline sharpness are your call; the engine never rejects for them.
-- **There is no drag-and-drop app yet.** For now you run one command in a terminal.
+- **It is not an installed app yet.** You start it with one command in a terminal; everything after that happens in your browser.
 
 ## Cull by moment
 
-Open `http://localhost:8000/cull` after analysing a shoot. Each screen is one moment: all frames of a burst side by side, with a close-up of every face underneath. You press the number of the frame you want and the others are set aside.
+Open a shoot from the [home page](#quick-start) and press **Start culling**. Each screen is one moment: all frames of a burst side by side, with a close-up of every face underneath. You press the number of the frame you want and the others are set aside.
 
 | Key | Action |
 | :---: | :--- |
@@ -49,6 +49,8 @@ When you finish, you can copy your keepers (or only [your set](#suggest-my-set))
 ### Pick for me
 
 Don't want to cull at all? On the culling page's start screen, say how many photos you need and press **Pick for me**. It picks a varied set from the whole shoot (rejects left out), and you go through only the picks, each next to its look-alikes, swapping any you don't like.
+
+**Teach it your taste.** Already culled a shoot in another app? On the same screen, choose a folder with copies of the photos you kept. The tool first tells you how many of its own picks you had kept, then learns from the whole shoot for the next ones. Replayed on seven shoots with 20 picks each, learning from full folders of keeps matched 51 of 140 picks, against 35 with nothing learned. Learning only from swapped picks stayed between 35 and 40, so your swaps are remembered too, but whole shoots are what help.
 
 It learns from the photos you kept on earlier shoots: the face numbers, and what the photos show (from the optional aesthetic model). Tested on six shoots, each picked using only the other five, 42 of its 120 picks (20 per shoot) were photos the photographer had kept; random varied picks got 23, and the face numbers alone 32. So it gets about one in three right today: a first draft to correct, not a finished selection.
 
@@ -139,21 +141,26 @@ pip install -r requirements.txt
 pip install -e . --no-deps
 ```
 
-Analyse a shoot and open the dashboard in your browser when it's done:
+Start it:
+
+```bash
+python run_dashboard.py
+```
+
+The home page opens in your browser. Choose the folder with your photos, wait for the analysis, then say how many photos you need. Each shoot gets its own folder in `Pictures/Local AI Culling` (change it with `shoots.folder` in `config.yml`), and the home page lists the shoots you can go back to. The photos you copy at the end are in that shoot's `FINAL/` folder, ready to import into Lightroom or another app.
+
+The first run downloads two small face models into `models/`. After that, everything runs offline. Photos are analysed on several CPU cores at once.
+
+You can also do both steps from the command line, with an output folder of your choice (`--workers 1` uses one CPU core):
 
 ```bash
 python main.py -i path/to/your/shoot -o output --open
-```
-
-The first run downloads two small face models into `models/`. After that, everything runs offline. Photos are analysed on several CPU cores at once; `--workers 1` makes it use one.
-
-To come back to a shoot you've already analysed, open its dashboard directly and go to `http://localhost:8000`:
-
-```bash
 python run_dashboard.py --output output --port 8000
 ```
 
-### Dashboard keys
+### Grid view keys
+
+The older grid view is at `http://localhost:8000/grid`.
 
 | Key | Action |
 | :---: | :--- |
@@ -274,11 +281,11 @@ See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 
 ```text
 main.py                  analyse a folder
-run_dashboard.py         open the review dashboard
+run_dashboard.py         start the tool (home page in your browser)
 config.yml               reject-rule thresholds
 src/culler/ai/           sharpness, faces and expressions, bursts, reject rules
 src/culler/engine/       pipeline, previews, ingestion, export, caching
-src/culler/dashboard/    local web dashboard (FastAPI + one HTML page)
+src/culler/dashboard/    local web dashboard (FastAPI + three HTML pages)
 src/culler/ranking/      "rank by my picks" model
 src/culler/taste/        taste library: your decisions from every shoot
 scripts/                 evaluation and research scripts
