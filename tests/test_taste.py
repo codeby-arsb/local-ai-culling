@@ -267,6 +267,15 @@ class TestLearningOnThePage(unittest.TestCase):
         self._choose(group, [pick], reviewed=False)
         self.assertEqual(self._known(), {})
 
+    def test_adding_and_removing_a_photo_nobody_picked_says_nothing(self):
+        data = self.client.post("/api/cull/set/suggest", json={"target": 2, "pool": "all"}).json()
+        group = next(g for g in data["set"]["groups"] if not any(f["suggested"] for f in g["frames"]))
+        added = group["frames"][0]["filename"]
+        self._choose(group, [added])
+        self.assertEqual(self._known(), {added: 1})
+        self._choose(group, [])
+        self.assertEqual(self._known(), {})
+
     def test_culling_by_hand_outranks_a_swap(self):
         group, pick, others = self._group()
         fs.save_decisions([(pick, "REVIEW", "KEEP")])
@@ -292,3 +301,47 @@ class TestLearningOnThePage(unittest.TestCase):
         before = self._known()
         self._choose(group, [others[0]])
         self.assertEqual(self._known(), before)
+
+    def test_a_renamed_folder_is_the_same_shoot(self):
+        keeps = self.tmp / "keeps"
+        keeps.mkdir()
+        for i in range(12):
+            (keeps / f"s_{i:03d}.jpg").write_bytes(b"x")
+        self.assertEqual(self.client.post("/api/cull/teach", json={"path": str(keeps)}).status_code, 200)
+        # The same photos from a renamed folder: another id, same names and faces
+        (self.tmp / "again").mkdir()
+        again = self._output(self.tmp / "again", "s", 1, "id-renamed")
+        fs.open_shoot(again)
+        self.assertEqual([s.shoot_id for s in TasteLibrary().shoots()], ["id-s"])
+        self.assertEqual(sum(self._known().values()), 12)
+        scores = fs.scores_from_earlier_shoots(again).values()
+        self.assertTrue(all(np.isnan(v) for v in scores))  # nothing learned from itself
+
+    def test_equal_file_names_are_not_enough(self):
+        (self.tmp / "other").mkdir()
+        fs.open_shoot(self._output(self.tmp / "other", "s", 7, "id-other"))
+        self.assertEqual({s.shoot_id for s in TasteLibrary().shoots()}, {"id-s", "id-other"})
+        self.assertEqual(fs._SAME_PHOTOS, {"id-other"})
+
+    def test_a_duplicate_from_before_is_cleaned_up(self):
+        df = _features(60, "s", 1, smiling=15)
+        library = TasteLibrary()
+        library.add_shoot("id-taught", "old name", df, source="import")
+        library.import_keeps("id-taught", df["filename"][:10])
+        library.record_decisions("id-s", {"s_020.jpg": "KEEP"})
+        fs.open_shoot(self.out)
+        self.assertEqual([s.shoot_id for s in library.shoots()], ["id-taught"])
+        self.assertEqual(sum(self._known().values()), 10)
+
+    def test_a_smaller_export_is_recognised_by_what_it_shows(self):
+        rng = np.random.default_rng(0)
+        df, resized = _features(30, "s", 1), _features(30, "s", 2)
+        shown = {f: rng.normal(size=16) for f in df["filename"]}
+        library = TasteLibrary()
+        library.add_shoot("big", "big", df, source="import")
+        library.add_vectors("big", "m", shown)
+        nearly = {f: v + rng.normal(size=16) * 0.02 for f, v in shown.items()}
+        self.assertIn("big", library.same_photos(resized, nearly))
+        self.assertEqual(library.adopt("small", resized, nearly), "big")
+        different = {f: rng.normal(size=16) for f in shown}
+        self.assertEqual(library.adopt("small", resized, different), "small")

@@ -14,11 +14,12 @@ import json
 import logging
 import os
 import sqlite3
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -38,6 +39,10 @@ UNDONE = "UNDONE"  # takes back a decision: the photo counts as undecided again
 
 SOURCE_DASHBOARD = "dashboard"
 SOURCE_IMPORT = "import"
+SAME_FACE_NUMBERS = ("smile_mean", "blink_max", "jaw_open_mean")  # tell photos with equal names apart
+# Tested on real shoots: the same photo at another size scored at least 0.949, photos of
+# different shoots at most 0.855.
+SAME_LOOK = 0.93
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS shoots (
@@ -219,7 +224,60 @@ class TasteLibrary:
             for sid, name, src, done, n, k, d in rows
         ]
 
-    def training_rows(self, exclude_shoot: Optional[str] = None) -> pd.DataFrame:
+    def same_photos(
+        self, features_df: pd.DataFrame, vectors: Optional[Dict[str, np.ndarray]] = None
+    ) -> Dict[str, Tuple[float, float]]:
+        """
+        {shoot: (share of these photos it holds, share of its photos found here)} for shoots
+        with some of the same photos. The same name is not enough, because cameras reuse
+        names: the face numbers must match too, or what the photos show (vectors), which
+        also recognises smaller exports of the same photos.
+        """
+        here = {str(r["filename"]): json.loads(_feature_json(r)) for _, r in features_df.iterrows()}
+        if not here or not self.path.exists():
+            return {}
+        with self._connect() as conn:
+            rows = conn.execute("SELECT shoot_id, filename, features FROM photos").fetchall()
+            stored = conn.execute("SELECT shoot_id, filename, vector FROM vectors").fetchall() if vectors else []
+        alike = {}
+        for shoot_id, filename, blob in stored:
+            if filename in here and filename in vectors:
+                a, b = np.asarray(vectors[filename], dtype=float), np.frombuffer(blob, dtype=np.float16).astype(float)
+                alike[shoot_id, filename] = bool(a @ b > SAME_LOOK * np.linalg.norm(a) * np.linalg.norm(b))
+        sizes, shared, compared, matched = Counter(), Counter(), Counter(), Counter()
+        for shoot_id, filename, features in rows:
+            sizes[shoot_id] += 1
+            if filename not in here:
+                continue
+            shared[shoot_id] += 1
+            ours, theirs = here[filename], json.loads(features)
+            pairs = [(ours.get(k), theirs.get(k)) for k in SAME_FACE_NUMBERS]
+            faced = all(a is not None and b is not None for a, b in pairs)
+            if faced or (shoot_id, filename) in alike:
+                compared[shoot_id] += 1
+                matched[shoot_id] += alike.get((shoot_id, filename), False) or (
+                    faced and all(abs(a - b) < 0.01 for a, b in pairs))
+        return {
+            s: (shared[s] / len(here), shared[s] / sizes[s])
+            for s, n in matched.items() if n >= 5 and n >= 0.8 * compared[s]
+        }
+
+    def adopt(self, shoot_id: str, features_df: pd.DataFrame, vectors: Optional[Dict[str, np.ndarray]] = None) -> str:
+        """
+        The id to file this shoot under. A shoot's id depends on its folder's name, so after
+        renaming the folder it is found again by its photos, and never counted twice.
+        """
+        twins = {s for s, (a, b) in self.same_photos(features_df, vectors).items() if min(a, b) >= 0.9} - {shoot_id}
+        known = {s.shoot_id: s for s in self.shoots()}
+        taught = [s for s in sorted(twins) if known[s].source == SOURCE_IMPORT]
+        own = known.get(shoot_id)
+        if own is not None and (own.source == SOURCE_IMPORT or not taught):
+            return shoot_id
+        if own is not None:
+            self.forget_shoot(shoot_id)  # single choices, while the twin knows every keep
+        return (taught or sorted(twins) or [shoot_id])[0]
+
+    def training_rows(self, exclude_shoot: Union[str, Iterable[str], None] = None) -> pd.DataFrame:
         """
         Labelled photos from earlier shoots: columns LIBRARY_FEATURES + is_keep + shoot_id.
 
@@ -237,10 +295,10 @@ class TasteLibrary:
                           s.complete OR NOT EXISTS (
                               SELECT 1 FROM photos q WHERE q.shoot_id = p.shoot_id
                               AND (q.decision IS NULL OR q.decision = 'SKIPPED'))
-                   FROM photos p JOIN shoots s ON s.shoot_id = p.shoot_id
-                   WHERE p.shoot_id != ?""",
-                (exclude_shoot or "",),
+                   FROM photos p JOIN shoots s ON s.shoot_id = p.shoot_id"""
             ).fetchall()
+        left_out = {exclude_shoot} if isinstance(exclude_shoot, str) else set(exclude_shoot or ())
+        rows = [r for r in rows if r[0] not in left_out]
         records = []
         for shoot_id, filename, features, decision, finished in rows:
             if decision in IGNORED:
@@ -268,7 +326,7 @@ class TasteLibrary:
         return len(rows)
 
     def training_vectors(
-        self, model: str, exclude_shoot: Optional[str] = None
+        self, model: str, exclude_shoot: Union[str, Iterable[str], None] = None
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(vectors, is_keep, shoot ids) for the labelled photos of training_rows that have one."""
         rows = self.training_rows(exclude_shoot=exclude_shoot)
@@ -278,8 +336,7 @@ class TasteLibrary:
             stored = {
                 (s, f): np.frombuffer(v, dtype=np.float16)
                 for s, f, v in conn.execute(
-                    "SELECT shoot_id, filename, vector FROM vectors WHERE model = ? AND shoot_id != ?",
-                    (model, exclude_shoot or ""),
+                    "SELECT shoot_id, filename, vector FROM vectors WHERE model = ?", (model,)
                 )
             }
         keys = list(zip(rows["shoot_id"], rows["filename"]))

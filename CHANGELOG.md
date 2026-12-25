@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **More like this** (`M` while checking picks): the photos of the whole shoot that look most like one photo, to add to the set with a click.
+- **Shoot summary** on the start screen: photos of one person, a few people or a group, when they were taken, and which photos were set aside and why.
 - **Home page**: `python run_dashboard.py` opens a page to choose a folder of photos, follow or stop the analysis, and go back to earlier shoots. Each shoot is saved in its own folder in `Pictures/Local AI Culling` (`shoots.folder` in `config.yml` or `$CULLER_SHOOTS_DIR`). The grid view moved from `/` to `/grid`.
 - **Learn from a folder of keeps** on the culling page, for shoots culled in another app. It first shows how many of the tool's own 20 picks were kept.
 - Picks you check in a "Pick for me" set are saved in the taste library: photos used are keeps, picks swapped out are not. Shoots taught from a keeps folder and photos culled by hand are left as they are.
@@ -27,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
 
 ### Fixed
+- A shoot is recognised by its photos after its folder is renamed or the photos are exported at another size. Before, it counted as a new shoot: the tool could pick from it using its own known keeps, and the taste library counted it twice.
 - The culling page reads each shoot's photo details once instead of at every step, which was slow on large shoots.
 - A page left open on one shoot can no longer save choices to, or show photos of, another shoot opened later. Requests sent by other websites are refused.
 - Shoots are named after the folder you choose, not after the subfolder of the first photo.
