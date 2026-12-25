@@ -69,3 +69,6 @@ models/*.task
 models/*.onnx
 *.safetensors
 !models/.gitkeep
+
+# Local model files for experiments
+models/sam3-8bit/
