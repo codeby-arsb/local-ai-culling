@@ -240,7 +240,8 @@ def suggest_set(body: Target):
         return _error("No keepers yet." if body.pool == "liked" else "No photos to choose from.", 400)
     target = min(body.target, len(frames))
     names, bursts, vectors, suggested = _pick(frames, target, body.pool)
-    groups = fin.group_lookalikes(names, bursts, vectors, suggested)
+    times = mo.capture_times(_output_dir())
+    groups = fin.group_lookalikes(names, bursts, vectors, suggested, [times.get(n, np.nan) for n in names])
     picked = set(suggested)
     fin.save_set(_output_dir(), {
         "pool": body.pool,

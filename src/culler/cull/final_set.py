@@ -21,6 +21,10 @@ MAX_LOOKALIKES = 6  # photos on one screen
 # Photos this alike show the same scene. On nine shoots 95% of neighbouring burst frames
 # scored at least 0.90; two random photos of one shoot scored 0.66 to 0.84 on average.
 SAME_SCENE = 0.90
+# In one room, different people doing the same thing hours apart score up to 0.94, so
+# photos that were not taken close together (or have no capture time) need more.
+SAME_SCENE_LATER = 0.95
+TOGETHER_SECONDS = 180
 SIMILARITY_WEIGHT = 4.0
 
 
@@ -67,13 +71,15 @@ def suggest(
 
 
 def group_lookalikes(
-    names: Sequence[str], bursts: Sequence[str], vectors: Optional[np.ndarray], suggested: Sequence[str]
+    names: Sequence[str], bursts: Sequence[str], vectors: Optional[np.ndarray], suggested: Sequence[str],
+    times: Optional[Sequence[float]] = None,
 ) -> List[List[str]]:
     """
     One group per suggested photo, holding the unused photos of the same scene (burst-mates
     first), at most MAX_LOOKALIKES per group. A suggested photo with nothing like it stays
     alone. The other photos are grouped by scene in the same way, only for browsing.
     vectors are the aesthetic model's descriptions; without them only burst-mates count.
+    times are capture times in seconds, NaN where unknown.
     """
     index = {name: i for i, name in enumerate(names)}
     burst = np.array([str(b) for b in bursts])
@@ -82,7 +88,9 @@ def group_lookalikes(
         v = np.asarray(vectors, dtype=np.float64)
         v = v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
         look = v @ v.T
-        close += np.where(look >= SAME_SCENE, look, 0.0)
+        taken = np.asarray(times if times is not None else [np.nan] * len(names), dtype=np.float64)
+        together = np.abs(taken[:, None] - taken[None, :]) <= TOGETHER_SECONDS
+        close += np.where(look >= np.where(together, SAME_SCENE, SAME_SCENE_LATER), look, 0.0)
     groups = {name: [name] for name in suggested}
     waiting = [n for n in names if n not in groups]
 

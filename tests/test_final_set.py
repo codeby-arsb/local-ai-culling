@@ -49,8 +49,18 @@ def test_burst_mates_are_compared_together():
 def test_unrelated_photos_are_never_put_together():
     # p0 and p1 show one scene, p2 to p4 another, p5 a third. Every photo is its own burst.
     scene = np.eye(3)[[0, 0, 1, 1, 1, 2]] + np.random.default_rng(2).normal(size=(6, 3)) * 0.02
-    groups = group_lookalikes(NAMES, NAMES, scene, ["p0", "p5"])
+    groups = group_lookalikes(NAMES, NAMES, scene, ["p0", "p5"], [0] * 6)
     assert groups == [["p0", "p1"], ["p2", "p3", "p4"], ["p5"]]
+
+
+def test_alike_photos_hours_apart_are_not_one_scene():
+    # Cosine 0.92: enough for photos taken together, not for hours apart or unknown times.
+    vectors, pair = np.array([[1, 0], [0.92, np.sqrt(1 - 0.92 ** 2)]]), ["p0", "p1"]
+    for times, together in (([0, 60], True), ([0, 14400], False), ([0, np.nan], False), (None, False)):
+        groups = group_lookalikes(pair, pair, vectors, ["p0"], times)
+        assert groups == ([["p0", "p1"]] if together else [["p0"], ["p1"]])
+    twins = np.array([[1, 0], [1, 0.01]])
+    assert group_lookalikes(pair, pair, twins, ["p0"], [0, 14400]) == [["p0", "p1"]]
 
 
 @pytest.fixture

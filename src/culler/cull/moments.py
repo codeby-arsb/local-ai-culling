@@ -3,6 +3,7 @@
 import csv
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -68,6 +69,18 @@ def _shoot_frames(output_dir: Path) -> List[List[Dict[str, Any]]]:
     _shoot_cache.clear()  # one shoot is open at a time
     _shoot_cache[str(export_csv)] = (written, moments)
     return moments
+
+
+def capture_times(output_dir: Path) -> Dict[str, float]:
+    """{filename: when it was taken, in seconds}, for photos that say so."""
+    times = {}
+    for frames in _shoot_frames(output_dir):
+        for fr in frames:
+            try:
+                times[fr["filename"]] = datetime.fromisoformat(fr["_time"]).timestamp()
+            except (ValueError, OSError, OverflowError):
+                continue
+    return times
 
 
 def load_moments(output_dir: Path, decisions: Dict[str, str]) -> List[Dict[str, Any]]:

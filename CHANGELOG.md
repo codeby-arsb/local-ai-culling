@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README rewritten around the home page and "Pick for me", with new screenshots.
 
 ### Fixed
-- While checking picks, a pick is only shown next to photos of the same scene. Before, every group was filled with up to five of the "closest" photos even when nothing was alike, so you had to choose between unrelated photos.
+- While checking picks, a pick is only shown next to photos of the same scene. Before, every group was filled with up to five of the "closest" photos even when nothing was alike, so you had to choose between unrelated photos. Photos taken more than three minutes apart must look almost identical to count as the same scene.
 - A shoot is recognised by its photos after its folder is renamed or the photos are exported at another size. Before, it counted as a new shoot: the tool could pick from it using its own known keeps, and the taste library counted it twice.
 - The culling page reads each shoot's photo details once instead of at every step, which was slow on large shoots.
 - A page left open on one shoot can no longer save choices to, or show photos of, another shoot opened later. Requests sent by other websites are refused.
