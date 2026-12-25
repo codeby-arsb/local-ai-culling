@@ -13,6 +13,7 @@ if src_path not in sys.path:
 from culler.ai.aesthetic import score_records  # noqa: E402
 from culler.ai.classification import classify_records  # noqa: E402
 from culler.ai.duplicates import group_duplicates  # noqa: E402
+from culler.ai.emotion import score_shoot  # noqa: E402
 from culler.engine.analysis.metadata import export_metadata  # noqa: E402
 from culler.engine.cache import CacheManager  # noqa: E402
 from culler.engine.config import AppConfig  # noqa: E402
@@ -162,6 +163,10 @@ def main():
     t0 = time.perf_counter()
     run_final_export(processed_records, output_path)
     stage_timings["FinalExport"] = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    score_shoot(output_path)  # last: it only scores the best photos, and the shoot can already be opened
+    stage_timings["EmotionScore"] = time.perf_counter() - t0
 
     total_elapsed = time.perf_counter() - total_start
     stage_timings["Total"] = total_elapsed

@@ -68,4 +68,5 @@ models/*.pt
 models/*.task
 models/*.onnx
 *.safetensors
+models/*/
 !models/.gitkeep

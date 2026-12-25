@@ -140,13 +140,14 @@ def _check_folder(text: str):
 
 # --- the analysis --------------------------------------------------------------------
 
-_COUNTED = re.compile(r"(Analysed|Aesthetic score:) (\d+)/(\d+) photos.*?(?:about (\d+)s left)?\)?$")
+_COUNTED = re.compile(r"(Analysed|Aesthetic score:|Emotion score:) (\d+)/(\d+) photos.*?(?:about (\d+)s left)?\)?$")
 _STEPS = (
     ("Scanning ", "Finding your photos"),
     ("Analysing ", "Looking at each photo"),
     ("Downloading ", "Downloading a model (only this once)"),
     ("Aesthetic score:", "Finding out what each photo shows"),
     ("Generating Scene", "Grouping similar photos"),
+    ("Emotion score:", "Reading expressions in the best photos"),
 )
 
 

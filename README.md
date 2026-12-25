@@ -35,6 +35,15 @@ python run_dashboard.py
 
 The first shoot downloads two small face models. With the recommended extra it also downloads a 1.7 GB image model and keeps 0.6 GB of it. That model tells the tool what each photo shows, which is what finds similar photos and makes the picks better. It needs an Apple Silicon or NVIDIA GPU to run at a sensible speed. Without it everything still opens, but the picks are weaker.
 
+**Optional, for Macs with Apple silicon:** a larger model that looks at people's expressions. It needs 26 GB free for the download, keeps 5.6 GB, and was tested on a Mac with 16 GB of memory.
+
+```bash
+pip install -r requirements-emotion.txt
+python -m culler.ai.emotion --setup
+```
+
+It reads the most promising fifth of a shoot (at least 100 photos) at the end of the analysis. That took about a second per photo on an M5, so 100 photos add about a minute and a half.
+
 ## A walk through one shoot
 
 The screenshots show a real shoot of 1,379 RAW photos, taken over two days.
@@ -105,9 +114,11 @@ Expect a first draft. The test replays seven shoots the photographer had already
 
 A miss is often a near-twin of a keeper. On one of those shoots, the newest, 9 of the 20 picks were keeps and 4 more were almost identical to one. Picking 20 at random would have found about 4 keeps.
 
+The optional expression model improves this. In a second test on the same seven shoots, where the tool had one shoot less to learn from, 56 of 140 picks were keepers with it and 44 without. Four shoots got better, two stayed the same, and one, a set of portraits of one person, lost a keeper.
+
 What we know about its limits:
 
-- Choosing between near-identical frames is its weakest skill.
+- Choosing between near-identical frames is its weakest skill, and the expression model alone doesn't fix that.
 - Swapping single picks teaches it little: in the same test that gave 35 to 40 of 140, depending on the method. Whole culled shoots are what help.
 - It has learned from one photographer so far. Your results may differ, and [reports](#contributing) are the most useful thing you can send.
 - Nobody has timed it against another way of culling yet. The start screen has a "Compare with your usual way" option for that.
@@ -135,11 +146,13 @@ graph TD
     D --> F
     E --> G
     F --> G[Your browser, on this computer]
+    F --> I[Expressions in the best photos<br/>PortraitAes, optional]
+    I --> G
     H[(Taste library:<br/>what you kept before)] --> G
     G --> H
 ```
 
-A pick is scored by its faces and by what it shows, both compared with what you kept on earlier shoots. The set takes one photo per burst first and avoids photos that look alike.
+A pick is scored by its faces and by what it shows, both compared with what you kept on earlier shoots. With the expression model, how well the people carry an emotion counts too. The set takes one photo per burst first and avoids photos that look alike.
 
 ### The three reject rules
 
@@ -189,14 +202,14 @@ To add the image model's data to a shoot you analysed without it:
 python -m culler.ai.aesthetic --output output
 ```
 
-Set `aesthetic: enabled: false` in `config.yml` to switch it off, or `true` to run it without a GPU (slow).
+Set `aesthetic: enabled: false` in `config.yml` to switch it off, or `true` to run it without a GPU (slow). For the expression model, use `python -m culler.ai.emotion --output output` and `emotion: enabled: false`.
 
 The older grid view, with a photo inspector and "Rank by my picks", is still at `http://localhost:8000/grid`. [Known limitations](docs/KNOWN_LIMITATIONS.md) has the details on both.
 
 ## Privacy and network
 
 - **The taste library stays on your computer.** `~/.local-ai-culling/taste.db` holds photo filenames, the shoot's folder name, seven face numbers per photo (smile, blink and so on), your decisions and, with the image model, 768 numbers describing what each photo shows. It holds no photos, previews or file paths. Set `taste: enabled: false` in `config.yml` to stop recording, or delete the file to start over.
-- **Models are downloaded once.** These are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`), plus the image model from Hugging Face and GitHub if you install that option. After that, analysis gives identical results with the network switched off.
+- **Models are downloaded once.** These are the two face models (`face_detection_yunet_2023mar.onnx` and `face_landmarker.task`), plus the image model from Hugging Face and GitHub, and the expression model from Hugging Face, if you install those options. After that, analysis gives identical results with the network switched off.
 - **MediaPipe tries to send logs to Google.** The MediaPipe library tries to reach a Google logging service (Clearcut) on its own. With the network blocked those attempts fail harmlessly. With it allowed, we measured about 4.9 KB sent and 5.5 KB received in a 4-minute run. We have not inspected what is sent, and MediaPipe has no setting to turn it off.
 - **Blocking it completely.** To be certain nothing leaves your machine, block network access for the run. On macOS:
 

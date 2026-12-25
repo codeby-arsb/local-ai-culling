@@ -61,6 +61,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # "auto": when requirements-aesthetic.txt is installed and there is a GPU
         "enabled": "auto",
     },
+    "emotion": {
+        # "auto": when requirements-emotion.txt and its model are installed (Apple silicon only)
+        "enabled": "auto",
+    },
     "taste": {
         # Remember dashboard decisions across shoots in ~/.local-ai-culling/taste.db
         "enabled": True,

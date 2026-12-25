@@ -34,6 +34,12 @@ shoots:
 aesthetic:
   enabled: auto
 
+# Emotion score: how well the people in a photo carry an expression. Only "Pick for me"
+# uses it, on the most promising photos; never rejects. Needs a Mac with Apple silicon and
+# requirements-emotion.txt. auto = use it when it is installed, false = never.
+emotion:
+  enabled: auto
+
 # Taste library: remembers your dashboard decisions from every shoot (photo names,
 # face numbers and decisions only, no photos) in ~/.local-ai-culling/taste.db, so
 # "Rank by my picks" can learn from earlier shoots. Set to false to switch it off.

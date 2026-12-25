@@ -17,6 +17,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from culler.ai.aesthetic import load_vectors
+from culler.ai.emotion import add_emotion, emotion_by_name
 from culler.cull import final_set as fin
 from culler.cull import moments as mo
 from culler.cull.ratings import copy_keepers, rate_originals
@@ -211,13 +212,16 @@ def _set_payload() -> Dict[str, Any]:
     }
 
 
-def _pick(frames: List[Dict[str, Any]], target: int):
+def _pick(frames: List[Dict[str, Any]], target: int, pool: str = "all"):
     names = [f["filename"] for f in frames]
     bursts = [f["burst"] for f in frames]
     vectors, from_model = _photo_vectors(names)
     scores = _server().scores_from_earlier_shoots(_output_dir())
+    scores = {n: scores.get(n, np.nan) for n in names}
+    if pool == "all":  # only checked for picking from a whole shoot
+        scores = add_emotion(scores, emotion_by_name(_output_dir()))
     suggested = fin.suggest(
-        names, bursts, [scores.get(n, np.nan) for n in names], vectors if from_model else None, target
+        names, bursts, [scores[n] for n in names], vectors if from_model else None, target
     )
     # Tiny thumbnails cannot tell whether two photos show the same scene; bursts can.
     return names, bursts, vectors if from_model else None, suggested
@@ -235,7 +239,7 @@ def suggest_set(body: Target):
     if not frames:
         return _error("No keepers yet." if body.pool == "liked" else "No photos to choose from.", 400)
     target = min(body.target, len(frames))
-    names, bursts, vectors, suggested = _pick(frames, target)
+    names, bursts, vectors, suggested = _pick(frames, target, body.pool)
     groups = fin.group_lookalikes(names, bursts, vectors, suggested)
     picked = set(suggested)
     fin.save_set(_output_dir(), {

@@ -1,7 +1,7 @@
 # Roadmap
 
 ## Now
-- Choosing better between similar frames, by reading expression, posture and what people are doing.
+- Choosing better between similar frames, by reading posture and what people are doing. (Expressions already help choose which moments to pick.)
 - Real use on new shoots, and a timed comparison with other ways of culling.
 
 ## Next
