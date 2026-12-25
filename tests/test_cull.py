@@ -4,12 +4,14 @@ import csv
 import io
 import json
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageChops
 
 import culler.dashboard.feedback_server as fs
-from culler.cull.moments import load_moments
+from culler.cull.final_set import most_alike
+from culler.cull.moments import load_moments, summarise
 from culler.cull.ratings import TOOL_MARK, copy_keepers, jpeg_with_rating, rate_originals
 from culler.taste.library import TasteLibrary
 
@@ -171,3 +173,30 @@ def test_sidecar_is_marked_as_ours(tmp_path):
     (tmp_path / "a.ARW").write_bytes(b"raw")
     rate_originals([tmp_path / "a.ARW"], [], 3)
     assert TOOL_MARK in (tmp_path / "a.xmp").read_text()
+
+
+def test_more_like_this_is_closest_first():
+    vectors = np.array([[1, 0, 0], [0, 1, 0], [0.9, 0.1, 0], [0, 0, 1]], dtype=float)
+    assert most_alike(["a", "b", "c", "d"], vectors, "a", 2)[0] == "c"
+    assert len(most_alike(["a", "b", "c", "d"], vectors, "a", 9)) == 3
+
+
+def test_more_like_this_and_summary_on_the_page(shoot):
+    _, out, client = shoot
+    r = client.get("/api/cull/like/IMG 2.jpg")
+    assert r.status_code == 200 and set(r.json()["like"]) == {"IMG 10.jpg", "IMG 3.jpg", "A.ARW"}
+    assert client.get("/api/cull/like/nope.jpg").status_code == 404
+    summary = client.get("/api/cull/moments").json()["summary"]
+    assert summary["from"].endswith("10:00:01") and summary["aside"] == []
+
+
+def test_summary_says_why_photos_were_set_aside(tmp_path):
+    rows = [("a", "REJECT", "1", "⚠ Eyes closed"), ("b", "REJECT", "0", "⚠ Much softer than neighbouring shots"),
+            ("c", "REVIEW", "6", ""), ("d", "REVIEW", "3", "")]
+    with open(tmp_path / "final_export.csv", "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Filename", "Decision", "Face Count", "Reasons"])
+        writer.writerows(rows)
+    s = summarise(tmp_path)
+    assert (s["alone"], s["no_face"], s["few"], s["group"], s["from"]) == (1, 1, 1, 1, None)
+    assert [x["why"] for x in s["aside"]] == ["eyes closed", "blurry"]

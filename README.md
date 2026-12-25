@@ -50,6 +50,8 @@ When you finish, you can copy your keepers (or only [your set](#suggest-my-set))
 
 Don't want to cull at all? On the culling page's start screen, say how many photos you need and press **Pick for me**. It picks a varied set from the whole shoot (rejects left out), and you go through only the picks, each next to its look-alikes, swapping any you don't like.
 
+While checking, press `M` (**More like this**) to see the most similar photos from the whole shoot and add any of them with a click. The start screen also sums up the shoot: how many photos show one person, a few people or a group, and which photos were set aside and why.
+
 **Teach it your taste.** Already culled a shoot in another app? On the same screen, choose a folder with copies of the photos you kept. The tool first tells you how many of its own picks you had kept, then learns from the whole shoot for the next ones. Replayed on seven shoots with 20 picks each, learning from full folders of keeps matched 51 of 140 picks, against 35 with nothing learned. Learning only from swapped picks stayed between 35 and 40, so your swaps are remembered too, but whole shoots are what help.
 
 It learns from the photos you kept on earlier shoots: the face numbers, and what the photos show (from the optional aesthetic model). Tested on six shoots, each picked using only the other five, 42 of its 120 picks (20 per shoot) were photos the photographer had kept; random varied picks got 23, and the face numbers alone 32. So it gets about one in three right today: a first draft to correct, not a finished selection.

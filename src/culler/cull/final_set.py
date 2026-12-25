@@ -29,6 +29,13 @@ def _similarities(vectors: np.ndarray) -> np.ndarray:
     return v @ v.T
 
 
+def most_alike(names: Sequence[str], vectors: np.ndarray, photo: str, n: int) -> List[str]:
+    """The n photos that look most like one photo, closest first."""
+    at = list(names).index(photo)
+    order = np.argsort(-_similarities(vectors)[at], kind="stable")
+    return [names[i] for i in order if i != at][:n]
+
+
 def suggest(
     names: Sequence[str],
     bursts: Sequence[str],

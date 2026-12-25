@@ -58,10 +58,14 @@
   #foot button { display: inline-flex; gap: 8px; align-items: center; }
   #status { flex: 1; min-width: 140px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  #set { flex: 1; overflow: auto; padding: 18px 20px 40px; }
-  #set header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 14px; }
-  #set h1 { margin: 0; font-size: 20px; }
-  #set header .space { flex: 1; }
+  #set, #like { flex: 1; overflow: auto; padding: 18px 20px 40px; }
+  #set header, #like header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 14px; }
+  #like-ref img { max-width: 100%; max-height: 34vh; border-radius: 4px; display: block; margin-bottom: 14px; }
+  #like .tile { border: 3px solid transparent; }
+  #like .tile.used { border-color: var(--keep); }
+  #like .tile.used span { background: var(--keep); color: #10240f; font-weight: 600; }
+  #set h1, #like h1 { margin: 0; font-size: 20px; }
+  #set header .space, #like header .space { flex: 1; }
   .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
   .tile { position: relative; padding: 0; border: 0; background: none; border-radius: 4px; overflow: hidden; aspect-ratio: 3 / 2; }
   .tile img { width: 100%; height: 100%; object-fit: contain; display: block; background: #141414; }
@@ -80,6 +84,7 @@
   .keys { display: grid; grid-template-columns: max-content 1fr; gap: 9px 16px; align-items: center; margin: 12px 0; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
   .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; margin: 20px 0 4px; }
+  #aside { margin: 14px 0; }
   .figures b { display: block; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .result { margin: 8px 0 0; min-height: 1.4em; }
   .result.bad { color: var(--warn); }
@@ -94,6 +99,12 @@
   <h1 id="start-title">Loading the shoot…</h1>
   <p id="start-sub" class="muted"></p>
   <div id="start-ready" hidden>
+    <div class="figures" id="summary"></div>
+    <details id="aside" hidden>
+      <summary id="aside-title"></summary>
+      <p class="muted">Left out of the picks. You can still keep any of them when you cull it yourself.</p>
+      <div class="wall unused" id="aside-wall"></div>
+    </details>
     <div id="auto">
       <h2>Let it pick for you</h2>
       <p>Say how many photos you need. It picks a varied set from the whole shoot, then you check only those and swap any you don't like.</p>
@@ -138,6 +149,7 @@
     <kbd>A</kbd><span>Keep all</span>
     <span><kbd>Shift</kbd> + <kbd>1</kbd></span><span>Mark more than one, then <kbd>Enter</kbd></span>
     <kbd>Z</kbd><span>Zoom every frame to the same spot; move the mouse to look around</span>
+    <kbd>M</kbd><span>More like this: find similar photos in the whole shoot (when checking picks)</span>
     <kbd>U</kbd><span>Undo the last decision</span>
     <span><kbd>←</kbd> <kbd>→</kbd></span><span>Look back or ahead without deciding</span>
     <kbd>F</kbd><span>Finish: ratings, copies and your time</span>
@@ -161,6 +173,7 @@
     <button data-do="next" aria-label="Next moment">→</button>
     <button data-do="undo"><kbd>U</kbd> Undo</button>
     <button data-do="zoom"><kbd>Z</kbd> Zoom</button>
+    <button data-do="like" id="like-button"><kbd>M</kbd> More like this</button>
     <button data-do="all"><kbd>A</kbd> Keep all</button>
     <button data-do="none"><kbd>X</kbd> Keep none</button>
     <button data-do="marked" id="marked" class="primary" hidden></button>
@@ -204,6 +217,16 @@
     <p id="rate-result" class="result" role="status"></p>
   </div>
 </div></main>
+
+<main id="like" hidden>
+  <header>
+    <h1>More like this</h1><span id="like-sub" class="muted"></span>
+    <span class="space"></span>
+    <button id="like-back" class="primary">Back</button>
+  </header>
+  <div id="like-ref"></div>
+  <div class="wall" id="like-wall"></div>
+</main>
 
 <main id="set" hidden>
   <header>
@@ -260,7 +283,7 @@ function problem(text) { $('problem').hidden = !text; $('problem').textContent =
 window.addEventListener('beforeunload', (e) => { if (queue.length) e.preventDefault(); });
 
 // ---- Screens ----
-const visible = (name) => { for (const id of ['start', 'cull', 'done', 'set']) $(id).hidden = id !== name; };
+const visible = (name) => { for (const id of ['start', 'cull', 'done', 'set', 'like']) $(id).hidden = id !== name; };
 const onScreen = (id) => !$(id).hidden;
 const decided = (m) => mode === 'set' ? m.reviewed : m.frames.every(f => f.decision);
 function enter(newMode, list) {
@@ -286,6 +309,7 @@ async function load() {
   $('start-sub').textContent = `${count(photosIn(all), 'photo')} in ${count(all.length, 'moment')}`;
   const begun = all.filter(decided).length;
   if (begun) { $('start-sub').textContent += `, ${begun.toLocaleString()} already decided`; $('go').textContent = 'Carry on culling'; }
+  drawSummary(data.summary);
   $('keys-home').append($('keys').content.cloneNode(true));
 
   const half = splitPoint();
@@ -304,6 +328,27 @@ async function load() {
       $('auto-open').hidden = false; $('auto-open').className = 'primary'; $('auto-open').textContent = `Open my set (${setSize()})`;
     }
   } catch {}
+}
+function drawSummary(s) {
+  const figure = (n, label) => { if (!n) return; const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: n.toLocaleString() }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('summary').append(d); };
+  $('summary').replaceChildren();
+  figure(s.alone, 'of one person'); figure(s.few, 'of 2 to 4 people'); figure(s.group, 'of 5 or more'); figure(s.no_face, 'without a face');
+  if (s.from) {
+    const a = new Date(s.from), b = new Date(s.to), day = { day: 'numeric', month: 'short', year: 'numeric' }, time = { hour: 'numeric', minute: '2-digit' };
+    $('start-sub').textContent += a.toDateString() === b.toDateString()
+      ? `, ${a.toLocaleDateString(undefined, day)}, ${a.toLocaleTimeString(undefined, time)} to ${b.toLocaleTimeString(undefined, time)}`
+      : `, ${a.toLocaleDateString(undefined, day)} to ${b.toLocaleDateString(undefined, day)}`;
+  }
+  const why = new Map(); for (const x of s.aside) why.set(x.why, (why.get(x.why) || 0) + 1);
+  $('aside').hidden = !s.aside.length;
+  $('aside-title').textContent = `${count(s.aside.length, 'photo')} set aside: ${[...why].map(([w, n]) => `${n} ${w}`).join(', ')}`;
+  $('aside').ontoggle = () => {
+    if (!$('aside').open || $('aside-wall').childElementCount) return;
+    $('aside-wall').replaceChildren(...s.aside.map(x => {
+      const d = document.createElement('div'); d.className = 'tile'; d.title = x.filename;
+      d.append(Object.assign(new Image(), { src: img(x.filename, 'thumb'), alt: x.filename, loading: 'lazy' }), Object.assign(document.createElement('span'), { textContent: x.why })); return d;
+    }));
+  };
 }
 function splitPoint() {
   const target = photosIn(all) / 2; let n = 0;
@@ -421,6 +466,7 @@ function refresh() {
   document.querySelector('[data-do=next]').disabled = at === moments.length - 1;
   document.querySelector('[data-do=all]').lastChild.textContent = mode === 'set' ? ' Use all' : m.frames.length > 1 ? ' Keep all' : ' Keep';
   document.querySelector('[data-do=none]').lastChild.textContent = mode === 'set' ? ' Use none' : m.frames.length > 1 ? ' Keep none' : ' Set aside';
+  $('like-button').hidden = mode !== 'set';
   $('finish').textContent = mode === 'set' ? 'See the set' : 'Finish';
 }
 
@@ -488,7 +534,7 @@ function undo() {
 const actions = {
   prev: () => at > 0 && open(at - 1),
   next: () => at < moments.length - 1 && open(at + 1),
-  undo, zoom: toggleZoom,
+  undo, zoom: toggleZoom, like: () => mode === 'set' && moreLike(),
   all: () => { marks = new Set(moments[at].frames.keys()); decide(); },
   none: () => { marks.clear(); decide(); },
   marked: () => !$('marked').hidden && decide(),
@@ -612,6 +658,37 @@ $('teach').onclick = async () => {
 };
 $('teach-form').onsubmit = (e) => { e.preventDefault(); teach($('teach-path').value); };
 
+// ---- More like this: add photos from anywhere in the shoot to the set ----
+async function moreLike() {
+  const here = at, m = moments[at], f = m.frames[marks.size ? Math.min(...marks) : 0];
+  let names;
+  try {
+    await waitForSaves();
+    const r = await fetch(`/api/cull/like/${encodeURIComponent(f.filename)}?s=${shootId}`), d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    names = d.like;
+  } catch (e) { $('status').textContent = e.message; return; }
+  tick(); visible('like'); $('like').scrollTop = 0;
+  const say = () => { $('like-sub').textContent = `Click a photo to add it to your set or take it out. ${count(setSize(), 'photo')} in your set.`; };
+  say();
+  $('like-ref').replaceChildren(Object.assign(new Image(), { src: img(f.filename, 'preview'), alt: f.filename }));
+  const where = new Map(theSet.groups.flatMap(g => g.frames.map(x => [x.filename, [g, x]])));
+  $('like-wall').replaceChildren(...names.filter(n => where.has(n)).map(n => {
+    const [g, x] = where.get(n), b = document.createElement('button');
+    b.className = 'tile'; b.title = n;
+    const label = document.createElement('span'), show = () => {
+      const used = x.decision === 'KEEP';
+      b.classList.toggle('used', used); b.setAttribute('aria-pressed', used);
+      b.setAttribute('aria-label', `${n}, ${used ? 'in your set' : 'not in your set'}`);
+      label.textContent = 'in your set'; label.hidden = !used;
+    };
+    b.append(Object.assign(new Image(), { src: img(n, 'thumb'), alt: '', loading: 'lazy' }), label);
+    b.onclick = () => { x.decision = x.decision === 'KEEP' ? 'REJECT' : 'KEEP'; saveGroup(g); history = []; show(); say(); };
+    show(); return b;
+  }));
+  $('like-back').onclick = () => open(here); $('like-back').focus();
+}
+
 const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
 $('finish').onclick = finish;
 $('help').onclick = () => { enter('cull', cullList); visible('start'); };
@@ -662,7 +739,7 @@ window.addEventListener('keydown', (e) => {
   if (e.metaKey) { if (e.code === 'KeyZ') { e.preventDefault(); undo(); } return; }
   const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
   const run = digit ? () => (e.shiftKey ? mark : keepFrame)(digit[2] - 1)
-    : { x: actions.none, '0': actions.none, a: actions.all, z: toggleZoom, u: undo, f: finish, enter: actions.marked, arrowleft: actions.prev, arrowright: actions.next, escape: () => zoom && toggleZoom() }[e.key.toLowerCase()];
+    : { x: actions.none, '0': actions.none, a: actions.all, z: toggleZoom, m: actions.like, u: undo, f: finish, enter: actions.marked, arrowleft: actions.prev, arrowright: actions.next, escape: () => zoom && toggleZoom() }[e.key.toLowerCase()];
   if (!run) return;
   if (e.key === 'Enter' && document.activeElement?.closest('.frame, #bar, #foot')) document.activeElement.blur();
   e.preventDefault();

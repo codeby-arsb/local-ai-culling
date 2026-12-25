@@ -81,6 +81,7 @@ _OUTPUT_DIR = None
 # Culling-page files that belong to one shoot and are set aside when the folder gets a new one.
 SHOOT_FILES = (TIMING_FILENAME, SET_FILENAME, CHOICES_FILENAME)
 _SHOOT_ID = None  # this output folder's dataset_id in the taste library, once registered
+_SAME_PHOTOS = set()  # shoots in the library with photos of this one: never used to pick from it
 
 
 def _taste_library():
@@ -97,15 +98,17 @@ def sync_taste_library(output_dir: Path) -> None:
     folder is left as imported: newer dashboard decisions were saved when they were made.
     Never stops the dashboard.
     """
-    global _SHOOT_ID
-    _SHOOT_ID = None
+    global _SHOOT_ID, _SAME_PHOTOS
+    _SHOOT_ID, _SAME_PHOTOS = None, set()
     library = _taste_library()
     if library is None:
         return
     try:
         session = json.loads((output_dir / "session.json").read_text(encoding="utf-8"))
         features_df = load_pipeline_features(output_dir)
-        shoot_id = session["dataset_id"]
+        vectors = photo_vectors_by_name(output_dir)
+        shoot_id = library.adopt(session["dataset_id"], features_df, vectors)
+        _SAME_PHOTOS = {shoot_id, *library.same_photos(features_df, vectors)}
         library.add_shoot(
             shoot_id, shoot_name(output_dir), features_df,
             source=SOURCE_DASHBOARD,
@@ -114,7 +117,6 @@ def sync_taste_library(output_dir: Path) -> None:
         decisions = {} if imported else _latest_feedback_decisions(output_dir)
         if decisions:
             library.record_decisions(shoot_id, decisions)
-        vectors = photo_vectors_by_name(output_dir)
         if vectors:
             library.add_vectors(shoot_id, VECTORS_MODEL, vectors)
         _SHOOT_ID = shoot_id
@@ -127,7 +129,7 @@ def learn_from_group(frames: Sequence[str], suggested: Sequence[str], chosen: Se
     """
     Teaches the taste library what one checked group of look-alikes says: the photos used
     are keeps; the tool's own picks that were swapped out, and groups where nothing was
-    used, are not. A look-alike passed over for a better one says little, so it is left out.
+    used although one was picked, are not. A look-alike passed over for a better one says little, so it is left out.
     Photos culled by hand and shoots taught from a keeps folder already say more.
     """
     library = _taste_library()
@@ -144,7 +146,7 @@ def learn_from_group(frames: Sequence[str], suggested: Sequence[str], chosen: Se
             learned[fn] = UNDONE
             if reviewed and fn in chosen:
                 learned[fn] = "KEEP"
-            elif reviewed and (fn in suggested or not chosen):
+            elif reviewed and suggested and (fn in suggested or not chosen):
                 learned[fn] = "REJECT"
         library.record_decisions(_SHOOT_ID, learned)
     except Exception as e:
@@ -175,7 +177,7 @@ def scores_from_earlier_shoots(output_dir: Path) -> Dict[str, float]:
     try:
         features_df = load_pipeline_features(output_dir)
         library = _taste_library()
-        background = library.training_rows(exclude_shoot=_SHOOT_ID) if library else None
+        background = library.training_rows(exclude_shoot=_SAME_PHOTOS) if library else None
         if not has_enough_background(background):
             return dict(zip(features_df["filename"].astype(str), features_df[AESTHETIC_FEATURE].astype(float)))
         ranked, _ = rank_photos(features_df, picks=[], background=background)
@@ -183,7 +185,7 @@ def scores_from_earlier_shoots(output_dir: Path) -> Dict[str, float]:
         vectors = photo_vectors_by_name(output_dir)
         if vectors:
             names = list(vectors)
-            train = library.training_vectors(VECTORS_MODEL, exclude_shoot=_SHOOT_ID)
+            train = library.training_vectors(VECTORS_MODEL, exclude_shoot=_SAME_PHOTOS)
             content = content_scores(names, np.stack([vectors[n] for n in names]), *train)
             if content:
                 content = _standard(content)
@@ -444,7 +446,7 @@ def post_rank():
     library = _taste_library()
     if library is not None:
         try:
-            background = library.training_rows(exclude_shoot=_SHOOT_ID)
+            background = library.training_rows(exclude_shoot=_SAME_PHOTOS)
         except Exception as e:
             logger.warning(f"Could not read the taste library: {e}")
     use_background = has_enough_background(background)

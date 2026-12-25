@@ -89,6 +89,34 @@ def known_photos(output_dir: Path) -> Dict[str, Dict[str, str]]:
         return {row["Filename"]: row for row in csv.DictReader(f)}
 
 
+# What the photographer reads for each reason the analysis can give for a reject.
+REJECT_WORDS = (("softer", "blurry"), ("Eyes closed", "eyes closed"), ("black", "too dark"), ("white", "too bright"))
+
+
+def summarise(output_dir: Path) -> Dict[str, Any]:
+    """What is in the shoot: people, groups, and what the analysis set aside and why."""
+    rows = known_photos(output_dir).values()
+    faces = [int(float(r["Face Count"])) for r in rows if r.get("Face Count")]
+    times = sorted(fr["_time"] for frames in _shoot_frames(output_dir) for fr in frames if fr["_time"])
+    aside = []
+    for row in rows:
+        if row.get("Decision") == "REJECT":
+            reasons = row.get("Reasons") or ""
+            aside.append({
+                "filename": row["Filename"],
+                "why": next((words for sign, words in REJECT_WORDS if sign in reasons), "clear fault"),
+            })
+    return {
+        "alone": sum(n == 1 for n in faces),
+        "few": sum(2 <= n <= 4 for n in faces),
+        "group": sum(n >= 5 for n in faces),
+        "no_face": sum(n == 0 for n in faces),
+        "from": times[0] if times else None,
+        "to": times[-1] if times else None,
+        "aside": aside,
+    }
+
+
 # --- timing ----------------------------------------------------------------------
 
 TIMING_FILENAME = "cull_timing.jsonl"

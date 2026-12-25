@@ -80,6 +80,7 @@ def get_moments():
     return {
         "id": folder_id(output_dir),
         "shoot": shoot_name(output_dir),
+        "summary": mo.summarise(output_dir),
         "moments": mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir)),
         "active_seconds": mo.active_seconds(output_dir),
     }
@@ -274,6 +275,18 @@ def choose(body: SetChoice):
     })
     _server().learn_from_group(group["frames"], group["suggested"], group["chosen"], body.reviewed)
     return {"saved": True}
+
+
+@router.get("/api/cull/like/{filename}")
+def more_like(filename: str, n: int = 24):
+    """The photos of the shoot that look most like this one, closest first."""
+    names = [f["filename"] for f in _pool_frames("all")]
+    if filename not in names:
+        names.append(filename)
+    if filename not in mo.known_photos(_output_dir()):
+        return _error("That photo is not in this shoot.", 404)
+    vectors, _ = _photo_vectors(names)
+    return {"like": fin.most_alike(names, vectors, filename, max(1, min(n, 60)))}
 
 
 # --- learning from a shoot culled elsewhere -------------------------------------------
