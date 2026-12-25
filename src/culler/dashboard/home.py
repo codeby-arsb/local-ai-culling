@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from culler.engine.config import AppConfig
 from culler.engine.io.ingestion import SUPPORTED_EXTENSIONS
+from culler.engine.io.preview import thumbnail_path_for
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -95,14 +96,16 @@ def _all_shoots() -> List[Path]:
 
 def _describe(output_dir: Path) -> Dict[str, Any]:
     session, source = _read_json(output_dir / "session.json"), shoot_source(output_dir)
-    chosen = sum(len(g.get("chosen", [])) for g in
-                 _read_json(output_dir / ".internal" / "final_set.json").get("groups", []))
+    state = _read_json(output_dir / ".internal" / "final_set.json")
+    chosen = sum(len(g.get("chosen", [])) for g in state.get("groups", []))
+    only_sorted = "order" in state and not state.get("top")
     return {
         "id": folder_id(output_dir),
         "name": shoot_name(output_dir),
         "photos": session.get("image_count"),
         "analysed": session.get("created_at"),
-        "picked": chosen,
+        "picked": 0 if only_sorted else (state.get("top") or {}).get("n", chosen),
+        "good": chosen if only_sorted else 0,
         "source_missing": source is not None and not source.is_dir(),
     }
 
@@ -238,6 +241,22 @@ def get_home():
         "shoots": [_describe(p) for p in _all_shoots()],
         "job": _job.describe() if _job else None,
     }
+
+
+@router.get("/api/home/cover/{shoot_id}")
+def cover(shoot_id: str):
+    """A small picture to recognise a shoot by: the first photo of its set, else its first photo."""
+    output_dir = next((p for p in _all_shoots() if folder_id(p) == shoot_id), None)
+    if output_dir is not None:
+        internal = output_dir / ".internal"
+        previews = _read_json(internal / "preview_index.json")
+        chosen = [n for g in _read_json(internal / "final_set.json").get("groups", []) for n in g.get("chosen", [])]
+        for name in [*chosen, *previews][:20]:
+            preview = internal / "previews" / Path(previews.get(name, "")).name
+            for path in (thumbnail_path_for(preview), preview):
+                if path.is_file():
+                    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+    return _error("No picture for this shoot.", 404)
 
 
 @router.get("/api/home/progress")

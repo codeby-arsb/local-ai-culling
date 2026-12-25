@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import culler.dashboard.feedback_server as fs
-from culler.cull.final_set import MAX_LOOKALIKES, group_lookalikes, suggest
+from culler.cull.final_set import MAX_LOOKALIKES, group_lookalikes, in_order, suggest
 from tests.test_cull import shoot  # noqa: F401  (fixture)
 
 NAMES = [f"p{i}" for i in range(6)]
@@ -140,3 +140,119 @@ def test_pick_for_me_needs_no_culling(shoot):  # noqa: F811
     assert all(g["reviewed"] == (not any(f["decision"] == "KEEP" for f in g["frames"])) for g in data["set"]["groups"])
     result = client.post("/api/cull/copy-keepers", json={"stars": 3, "which": "set"}).json()
     assert result["copied"] == 2
+
+
+def test_the_best_ten_are_the_first_half_of_the_best_twenty():
+    rng = np.random.default_rng(1)
+    names, bursts, scores, vectors = [f"p{i}" for i in range(40)], [str(i // 3) for i in range(40)], rng.random(40), rng.random((40, 8))
+    order = in_order(names, bursts, scores, vectors)
+    assert sorted(order) == sorted(names)
+    for n in (1, 10, 20):
+        assert order[:n] == in_order(names, bursts, scores, vectors, n)
+        assert set(order[:n]) == set(suggest(names, bursts, scores, vectors, n))
+
+
+def _sort(client):
+    return client.post("/api/cull/set/sort", json={}).json()["set"]
+
+
+def _good(data):
+    return {f["filename"] for g in data["groups"] for f in g["frames"] if f["decision"] == "KEEP"}
+
+
+def _move(client, data, name, good):
+    group = next(g for g in data["groups"] if name in [f["filename"] for f in g["frames"]])
+    chosen = {f["filename"] for f in group["frames"] if f["decision"] == "KEEP"}
+    chosen = chosen | {name} if good else chosen - {name}
+    body = {"frames": [f["filename"] for f in group["frames"]], "chosen": sorted(chosen), "moved": name}
+    assert client.post("/api/cull/set/choose", json=body).status_code == 200
+
+
+@pytest.fixture
+def one_blurry(shoot):  # noqa: F811
+    _, out, client = shoot
+    export = out / "final_export.csv"
+    rows = export.read_text(encoding="utf-8").splitlines()
+    at = rows[0].split(",").index("Decision")
+    for i, row in enumerate(rows):
+        if row.startswith("IMG 10.jpg"):
+            cells = row.split(",")
+            cells[at] = "REJECT"
+            rows[i] = ",".join(cells)
+    export.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return out, client
+
+
+def test_every_photo_is_good_or_not_good(one_blurry):
+    _, client = one_blurry
+    data = _sort(client)
+    frames = {f["filename"]: f for g in data["groups"] for f in g["frames"]}
+    assert set(frames) == {"IMG 2.jpg", "IMG 3.jpg", "IMG 10.jpg", "A.ARW"} == set(data["ranked"]) | set(frames)
+    assert data["sorted"] and data["top"] is None and len(_good(data)) == 1  # a third of four photos
+    # What the analysis set aside is shown with its reason, as not good, and can be brought back.
+    assert frames["IMG 10.jpg"]["decision"] == "REJECT" and frames["IMG 10.jpg"]["why"]
+    _move(client, data, "IMG 10.jpg", good=True)
+    data = client.get("/api/cull/set").json()["set"]
+    assert "IMG 10.jpg" in _good(data) and data["ranked"][0] == "IMG 10.jpg"
+
+
+def test_corrections_survive_sorting_again(shoot):  # noqa: F811
+    _, _, client = shoot
+    data = _sort(client)
+    picked = next(iter(_good(data)))
+    other = next(n for n in ("IMG 10.jpg", "A.ARW") if n != picked)
+    _move(client, data, picked, good=False)
+    _move(client, client.get("/api/cull/set").json()["set"], other, good=True)
+    for _ in range(2):
+        assert _good(_sort(client)) == {other}
+
+
+def test_top_number_follows_what_is_put_in_and_taken_out(shoot):  # noqa: F811
+    _, out, client = shoot
+    data = _sort(client)
+    for name in ("IMG 2.jpg", "IMG 3.jpg", "IMG 10.jpg", "A.ARW"):
+        _move(client, client.get("/api/cull/set").json()["set"], name, good=True)
+    data = client.post("/api/cull/set/top", json={"n": 2}).json()["set"]
+    ranked = data["ranked"]
+    assert data["top"]["n"] == 2 and len(ranked) == 4
+
+    def copied(which):
+        client.post("/api/cull/copy-keepers", json={"stars": 5, "which": which})
+        folder = out / {"set": "FINAL", "good": "GOOD"}[which]
+        return {p.name for p in folder.iterdir() if p.suffix != ".xmp"}
+
+    # Taking the best one out brings in the third; the last one can be put in by hand.
+    data = client.post("/api/cull/set/top", json={"n": 2, "drop": [ranked[0]], "lift": [ranked[3]]}).json()["set"]
+    assert copied("set") == {ranked[3], ranked[1]}
+    assert copied("good") == set(ranked)
+    # Asking for more than there are never brings back what was taken out.
+    data = client.post("/api/cull/set/top", json={"n": 9, "drop": [ranked[0]]}).json()["set"]
+    assert data["top"]["n"] == 3 and data["ranked"][-1] == ranked[0]
+    assert client.post("/api/cull/set/top", json={}).json()["set"]["top"] is None
+
+
+def test_dragging_one_photo_teaches_only_about_that_photo(shoot, monkeypatch):  # noqa: F811
+    _, _, client = shoot
+    learned = []
+    monkeypatch.setattr(fs, "learn_from_group", lambda *a: learned.append(a))
+    data = _sort(client)
+    _move(client, data, "IMG 3.jpg", good=True)
+    _move(client, client.get("/api/cull/set").json()["set"], "IMG 3.jpg", good=False)
+    assert learned == [(["IMG 3.jpg"], ["IMG 3.jpg"], ["IMG 3.jpg"], True), (["IMG 3.jpg"], ["IMG 3.jpg"], [], True)]
+
+
+def test_top_needs_a_sorted_shoot(liked):
+    _, _, client = liked
+    client.post("/api/cull/set/suggest", json={"target": 2})
+    assert client.post("/api/cull/set/top", json={"n": 1}).status_code == 409
+
+
+def test_a_finished_set_from_before_stays_the_photos_to_use(shoot):  # noqa: F811
+    _, _, client = shoot
+    old = client.post("/api/cull/set/suggest", json={"target": 2, "pool": "all"}).json()["set"]
+    used = _good(old)
+    for g in old["groups"]:
+        names = [f["filename"] for f in g["frames"]]
+        client.post("/api/cull/set/choose", json={"frames": names, "chosen": [n for n in names if n in used]})
+    data = _sort(client)
+    assert set(data["ranked"][:data["top"]["n"]]) == used

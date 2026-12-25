@@ -18,7 +18,6 @@
 
 ## Tested and dropped
 - Counting distractions (bins, passers-by, vehicles) with SAM 3. It helped on two shoots and hurt on the next three: 42 of 100 picks were keeps with it, 43 without.
-- Letting the tool mark every photo good or bad for the photographer to correct. It took more corrections than marking the keepers from scratch.
 - Picking the sharpest frame, or the one with the widest open eyes, from a burst. Both were about as good as a coin flip.
 
 ## Not planned

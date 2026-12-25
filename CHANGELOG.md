@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Good and not good first**: a shoot now opens with every photo split in two, a third of them good, instead of asking for a number. Drag photos to correct it, then ask for the best 10, 20 or any number; the photos follow as the number changes. Sorting again keeps your corrections, and dragging a photo teaches only about that photo.
+- The shoot list shows a photo of each shoot, and the set page links back to it.
+- The Keys button shows the keys without leaving the photos, and after "Use these photos" copying comes first.
+- A `keeps.csv` in a keeps folder can stand in for the copied photos. `scripts/keeps_to_csv.py` writes it and reports copies that hold more than the original.
+- **Drag and drop** on the set page: drag a photo up to use it or down to take it out, with undo.
 - **Optional emotion score** (`culler.ai.emotion`, `requirements-emotion.txt`, Apple silicon only): the PortraitAes model rates how well the people in a photo carry an expression, for the most promising fifth of a shoot (at least 100 photos), and "Pick for me" adds it to its score. On seven shoots 56 of 140 picks were keeps, against 44 without it. The rule was fixed before the test on six shoots and again before a seventh, unused one. `emotion.enabled` switches it.
 - **More like this** (`M` while checking picks): the photos of the whole shoot that look most like one photo, to add to the set with a click.
 - **Shoot summary** on the start screen: photos of one person, a few people or a group, when they were taken, and which photos were set aside and why.

@@ -14,7 +14,7 @@ from culler.ai.aesthetic import MODEL_ID as VECTORS_MODEL
 from culler.dashboard.feedback_server import photo_vectors_by_name
 from culler.dashboard.home import shoot_name
 from culler.ranking.__main__ import load_pipeline_features
-from culler.taste.library import SOURCE_IMPORT, TasteLibrary, match_keeps
+from culler.taste.library import SOURCE_IMPORT, TasteLibrary, keep_names, match_keeps
 
 
 def read_session(output_dir: Path) -> dict:
@@ -45,13 +45,13 @@ def cmd_import(args: argparse.Namespace, library: TasteLibrary) -> int:
     read_session(output_dir)  # a clear message when the shoot has not been analysed
     name = args.name or shoot_name(output_dir)
     photos, matched = import_shoot(output_dir, keeps_dir, library, name)
-    keep_files = sum(1 for p in keeps_dir.rglob("*") if p.is_file() and not p.name.startswith("."))
+    keep_files = len(keep_names(keeps_dir))
     print(f"Added '{name}': {photos} photos, {matched} keeps "
-          f"({keep_files} files in {keeps_dir.name}).")
+          f"({keep_files} photos in {keeps_dir.name}).")
     if matched == 0:
         print("Warning: no keep matched a photo of this shoot. Is it the right keeps folder?")
     elif keep_files > 1.5 * matched:
-        print("Note: some files in the keeps folder matched no photo of this shoot "
+        print("Note: some photos in the keeps folder matched no photo of this shoot "
               "(photos are matched by name without extension).")
     return 0
 

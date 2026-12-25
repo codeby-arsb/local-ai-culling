@@ -1,5 +1,6 @@
 """The home page: choosing a folder, following the analysis, switching shoots safely."""
 
+import json
 import time
 
 import pytest
@@ -134,3 +135,18 @@ def test_progress_lines_of_the_real_pipeline():
         seen.append((job.step, job.done, job.total, job.left))
     assert seen == [("Finding your photos", 0, 0, None), ("Finding out what each photo shows", 0, 124, None),
                     ("Finding out what each photo shows", 48, 124, 12), ("Grouping similar photos", 0, 0, None)]
+
+
+def test_cover_is_the_first_photo_of_the_set(client, tmp_path):
+    job = _analyse(client, _photos(tmp_path / "Wedding"))
+    cover = f"/api/home/cover/{job['id']}"
+    assert client.get(cover).status_code == 404  # no previews yet
+    internal = tmp_path / "shoots" / "Wedding" / ".internal"
+    (internal / "previews").mkdir()
+    (internal / "previews" / "one.jpg").write_bytes(b"first")
+    (internal / "previews" / "two.jpg").write_bytes(b"second")
+    (internal / "preview_index.json").write_text(json.dumps({"DSC1.jpg": "one.jpg", "DSC2.jpg": "two.jpg"}))
+    assert client.get(cover).content == b"first"
+    (internal / "final_set.json").write_text(json.dumps({"groups": [{"chosen": ["DSC2.jpg"]}]}))
+    assert client.get(cover).content == b"second"
+    assert client.get("/api/home/cover/nope").status_code == 404

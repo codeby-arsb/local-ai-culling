@@ -5,7 +5,7 @@
 
 Choose a folder of photos, say how many you need, and get a varied set to check. It runs on your own computer, learns from the photos you kept on earlier shoots, and never uploads, moves or changes your originals.
 
-![Twenty photos picked from a 1,379-photo shoot, with the rest shown below](docs/screenshots/your_set.jpg)
+![Twenty photos picked from a 1,379-photo shoot, with the rest shown below](docs/screenshots/your_top_20.jpg)
 
 ## Why this exists
 
@@ -54,35 +54,39 @@ The screenshots show a real shoot of 1,379 RAW photos, taken over two days.
 
 JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from an external drive. You can watch the progress, stop it, or close the page and come back. Earlier shoots stay in the list.
 
-### 2. See what's in it
+### 2. See what the tool thinks
 
-![The start screen: photos by number of people, 22 photos set aside as blurry or with eyes closed, and the Pick for me form](docs/screenshots/start.jpg)
+![Photos split into good ones above and not good ones below](docs/screenshots/good_and_not_good.jpg)
 
-Photos with a clear fault are set aside with a reason: blurry, eyes closed, too dark or too bright. This is cautious on purpose. It is usually 0 to 7% of a shoot, and you can still use any of them.
+The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright.
 
-Type how many photos you need and press **Pick for me**.
-
-### 3. Check the picks
+Click a photo to see it large next to the others of the same scene, with faces enlarged, and choose the better frame:
 
 ![A pick next to five similar photos, with close-ups of both faces under each](docs/screenshots/check_picks.jpg)
 
-You go through only the picks. Each one appears next to the other photos of the same scene, with faces enlarged, so you can swap it for a better frame. A pick with nothing like it appears alone.
-
-Press `M` to see similar photos from the whole shoot and add any of them with a click:
+Press `M` there to see similar photos from the whole shoot and add any of them with a click:
 
 ![More like this: a group photo above a grid of similar ones to add](docs/screenshots/more_like_this.jpg)
+
+### 3. Say how many you need
+
+![The best photos, best first, with the number to change below](docs/screenshots/your_top_20.jpg)
+
+Type a number at the bottom to get the best ones, best first, with as much variety as it can. Change the number and the photos follow. Take one out and the next best comes in; drag one in and it stays.
 
 ### 4. Use them
 
 ![Copying the set to a folder with star ratings, or starring the RAW files where they are](docs/screenshots/use_photos.jpg)
 
-Copy the set to a folder, with a star rating if you like, and import that folder into Lightroom or another app. RAW files can also be starred where they are, through a small `.xmp` file beside each one. An `.xmp` file from another app is never overwritten. The ratings have been checked with ExifTool but not yet inside Lightroom itself.
+Copy your top photos, or all the good ones, to a folder, with a star rating if you like, and import that folder into Lightroom or another app. RAW files can also be starred where they are, through a small `.xmp` file beside each one. An `.xmp` file from another app is never overwritten. The ratings have been checked with ExifTool but not yet inside Lightroom itself.
 
 ### Teach it your taste
 
 A new installation knows nothing about you. The quickest way to change that is a shoot you have already culled: open it here, choose **Already culled this shoot?**, and point it at a folder with copies of the photos you kept. It first tells you how many of its own picks you had kept, then learns from the whole shoot.
 
 Copies must have the same file names as the originals, although the type can differ (a JPEG export of a RAW file is fine). Include every keeper, because any photo that isn't in the folder counts as not kept.
+
+The copies take space. `python scripts/keeps_to_csv.py path/to/shoot path/to/keeps` writes their names and stars to a `keeps.csv` in the keeps folder, which works just as well for teaching. It deletes nothing, and tells you which copies hold something the originals don't, such as Lightroom edits.
 
 ### Or cull it yourself
 

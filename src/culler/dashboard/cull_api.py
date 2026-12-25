@@ -7,7 +7,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Literal
+from typing import Any, Dict, List, Literal, Optional
 
 import numpy as np
 import rawpy
@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 KEEPERS_FOLDER = "KEEP"
 SET_FOLDER = "FINAL"
+GOOD_FOLDER = "GOOD"
+FOLDERS = {"liked": KEEPERS_FOLDER, "set": SET_FOLDER, "good": GOOD_FOLDER}
 
 
 class Decision(BaseModel):
@@ -37,7 +39,7 @@ class Decision(BaseModel):
 
 class Finish(BaseModel):
     stars: int = Field(ge=1, le=5)
-    which: Literal["liked", "set"] = "liked"
+    which: Literal["liked", "set", "good"] = "liked"
 
 
 class Target(BaseModel):
@@ -50,6 +52,14 @@ class SetChoice(BaseModel):
     chosen: List[str]
     reviewed: bool = True
     active_ms: float = Field(default=0.0, ge=0, le=3_600_000)
+    moved: Optional[str] = None  # the one photo this is about, when it was dragged
+    undone: bool = False
+
+
+class Top(BaseModel):
+    n: Optional[int] = Field(default=None, ge=0)  # None: back to every good photo
+    lift: List[str] = []
+    drop: List[str] = []
 
 
 def _server():
@@ -134,11 +144,11 @@ def full_size(filename: str):
 # --- the final set -----------------------------------------------------------------
 
 
-def _pool_frames(pool: str) -> List[Dict[str, Any]]:
+def _pool_frames(pool: str, aside: bool = False) -> List[Dict[str, Any]]:
     """
     The photos a set is chosen from, in capture order, with their burst number:
     'liked' = the ones kept while culling; 'all' = every photo except rejects (by
-    the analysis or by the photographer).
+    the analysis or by the photographer), or with aside also those of the analysis.
     """
     output_dir = _output_dir()
     moments = mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir))
@@ -147,7 +157,7 @@ def _pool_frames(pool: str) -> List[Dict[str, Any]]:
     def wanted(frame):
         if pool == "liked":
             return frame["decision"] == mo.KEEP
-        return frame["decision"] != mo.REJECT and analysis.get(frame["filename"]) != "REJECT"
+        return frame["decision"] != mo.REJECT and (aside or analysis.get(frame["filename"]) != "REJECT")
 
     return [
         {**frame, "burst": str(i)}
@@ -185,9 +195,10 @@ def _photo_vectors(names: List[str]):
 def _set_payload() -> Dict[str, Any]:
     liked = len(_pool_frames("liked"))
     pool = _saved_pool()
-    frames = _pool_frames(pool)
+    frames = _pool_frames(pool, aside=True)
     by_name = {f["filename"]: f for f in frames}
     state = fin.load_set(_output_dir(), list(by_name))
+    why = mo.reject_reasons(_output_dir()) if pool == "all" else {}
     if state is None:
         return {"liked": liked, "set": None}
     grouped = {n for g in state["groups"] for n in g["frames"]}
@@ -196,13 +207,16 @@ def _set_payload() -> Dict[str, Any]:
         "set": {
             "pool": pool,
             "target": state["target"],
+            "sorted": "order" in state,
+            "ranked": fin.ranked_good(state) if "order" in state else [],
+            "top": state.get("top"),
             "new_keepers": len(set(by_name) - grouped),
             "groups": [
                 {
                     "reviewed": bool(g["reviewed"]),
                     "frames": [
                         {**by_name[n], "decision": mo.KEEP if n in g["chosen"] else mo.REJECT,
-                         "suggested": n in g["suggested"]}
+                         "suggested": n in g["suggested"], "why": why.get(n)}
                         for n in g["frames"]
                     ],
                 }
@@ -212,7 +226,8 @@ def _set_payload() -> Dict[str, Any]:
     }
 
 
-def _pick(frames: List[Dict[str, Any]], target: int, pool: str = "all"):
+def _scored(frames: List[Dict[str, Any]], pool: str = "all"):
+    """(names, bursts, scores, vectors or None) of these photos."""
     names = [f["filename"] for f in frames]
     bursts = [f["burst"] for f in frames]
     vectors, from_model = _photo_vectors(names)
@@ -220,11 +235,13 @@ def _pick(frames: List[Dict[str, Any]], target: int, pool: str = "all"):
     scores = {n: scores.get(n, np.nan) for n in names}
     if pool == "all":  # only checked for picking from a whole shoot
         scores = add_emotion(scores, emotion_by_name(_output_dir()))
-    suggested = fin.suggest(
-        names, bursts, [scores[n] for n in names], vectors if from_model else None, target
-    )
     # Tiny thumbnails cannot tell whether two photos show the same scene; bursts can.
-    return names, bursts, vectors if from_model else None, suggested
+    return names, bursts, [scores[n] for n in names], vectors if from_model else None
+
+
+def _pick(frames: List[Dict[str, Any]], target: int, pool: str = "all"):
+    names, bursts, scores, vectors = _scored(frames, pool)
+    return names, bursts, vectors, fin.suggest(names, bursts, scores, vectors, target)
 
 
 @router.get("/api/cull/set")
@@ -260,13 +277,76 @@ def suggest_set(body: Target):
     return _set_payload()
 
 
+@router.post("/api/cull/set/sort")
+def sort_shoot():
+    """
+    Splits the whole shoot into good and not good, and remembers the order from best to
+    worst. What the photographer said about photos in an earlier set still counts.
+    """
+    output_dir = _output_dir()
+    frames, everything = _pool_frames("all"), [f["filename"] for f in _pool_frames("all", aside=True)]
+    if not frames:
+        return _error("No photos to choose from.", 400)
+    before = fin.load_set(output_dir, everything) if _saved_pool() == "all" else None
+    yes, no = fin.corrections(before)
+    names, bursts, scores, vectors = _scored(frames)
+    order = fin.in_order(names, bursts, scores, vectors)
+    good = set(order[:max(1, round(len(everything) * fin.GOOD_SHARE))])
+    times = mo.capture_times(output_dir)
+    groups = fin.group_lookalikes(
+        names, bursts, vectors, [n for n in names if n in good], [times.get(n, np.nan) for n in names])
+    aside = [n for n in everything if n not in set(names)]
+    place = {n: i for i, n in enumerate(everything)}
+    groups = sorted(groups + [[n] for n in aside], key=lambda g: place[g[0]])
+    top = (before or {}).get("top")
+    if before and "order" not in before and yes and all(g["reviewed"] for g in before["groups"]):
+        # A finished set from before photos were sorted stays the photos to use.
+        top = {"n": len(yes), "lift": sorted(yes), "drop": []}
+    fin.save_set(output_dir, {
+        "pool": "all",
+        "target": len(good),
+        "order": order + aside,
+        "top": top,
+        "groups": [
+            {
+                "frames": g,
+                # Photos they chose themselves are theirs, not the tool's, and rank first.
+                "suggested": [n for n in g if n in good and n not in yes],
+                "chosen": [n for n in g if n in yes or (n in good and n not in no)],
+                "reviewed": not any(n in good for n in g) or any(n in yes or n in no for n in g),
+            }
+            for g in groups
+        ],
+    })
+    return _set_payload()
+
+
+@router.post("/api/cull/set/top")
+def set_top(body: Top):
+    """How many of the good photos to use, and which were put in or taken out by hand."""
+    output_dir = _output_dir()
+    state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool(), aside=True)])
+    if state is None or "order" not in state:
+        return _error("Your photos are not sorted yet. Reload the page.", 409)
+    state["top"] = None
+    if body.n is not None:
+        good = set(fin.chosen_names(state))
+        drop = [n for n in body.drop if n in good]
+        state["top"] = {
+            "n": min(body.n, len(good) - len(set(drop))),
+            "lift": [n for n in body.lift if n in good and n not in drop], "drop": drop,
+        }
+    fin.save_set(output_dir, state)
+    return _set_payload()
+
+
 @router.post("/api/cull/set/choose")
 def choose(body: SetChoice):
     """Saves which photos of one look-alike group are in the set."""
     output_dir = _output_dir()
-    state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool())])
+    state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool(), aside=True)])
     group = next((g for g in (state or {"groups": []})["groups"] if g["frames"] == body.frames), None)
-    if group is None or not set(body.chosen) <= set(body.frames):
+    if group is None or not {*body.chosen, *([body.moved] if body.moved else [])} <= set(body.frames):
         return _error("Your keepers changed in the meantime. Reload the page.", 409)
     group["chosen"] = [n for n in group["frames"] if n in set(body.chosen)]
     group["reviewed"] = body.reviewed
@@ -279,7 +359,11 @@ def choose(body: SetChoice):
         "reviewed": body.reviewed,
         "active_ms": round(body.active_ms),
     })
-    _server().learn_from_group(group["frames"], group["suggested"], group["chosen"], body.reviewed)
+    if body.moved:  # says nothing about the look-alikes left where they were
+        used = [body.moved] if body.moved in group["chosen"] else []
+        _server().learn_from_group([body.moved], [body.moved], used, not body.undone)
+    else:
+        _server().learn_from_group(group["frames"], group["suggested"], group["chosen"], body.reviewed)
     return {"saved": True}
 
 
@@ -339,9 +423,9 @@ def _keepers_and_others(which: str):
     output_dir = _output_dir()
     decisions = _server()._latest_feedback_decisions(output_dir)
     wanted = {fn for fn, d in decisions.items() if d == mo.KEEP}
-    if which == "set":
-        pool = [f["filename"] for f in _pool_frames(_saved_pool())]
-        wanted = set(fin.chosen_names(fin.load_set(output_dir, pool)))
+    if which != "liked":
+        state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool(), aside=True)])
+        wanted = set(fin.top_names(state) if which == "set" else fin.chosen_names(state))
     keepers: Dict[str, Path] = {}
     others: Dict[str, Path] = {}
     for fn, row in mo.known_photos(output_dir).items():
@@ -366,7 +450,7 @@ def copy(body: Finish):
     keepers, _ = _keepers_and_others(body.which)
     if not keepers:
         return _error("No keepers yet.", 400)
-    folder = _output_dir() / (SET_FOLDER if body.which == "set" else KEEPERS_FOLDER)
+    folder = _output_dir() / FOLDERS[body.which]
     try:
         return {**copy_keepers(keepers, folder, body.stars), "folder": str(folder.resolve())}
     except OSError as e:
@@ -376,7 +460,7 @@ def copy(body: Finish):
 @router.post("/api/cull/show-folder")
 def show_folder(body: Finish):
     """Opens the folder with the copies in Finder, Explorer or the like."""
-    folder = _output_dir() / (SET_FOLDER if body.which == "set" else KEEPERS_FOLDER)
+    folder = _output_dir() / FOLDERS[body.which]
     if not folder.is_dir():
         return _error("Copy the photos first.", 400)
     try:

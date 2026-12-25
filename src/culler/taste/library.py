@@ -10,6 +10,7 @@ numbers). It never stores photos, previews or file paths.
 Location: $CULLER_TASTE_DIR, else ~/.local-ai-culling (file taste.db).
 """
 
+import csv
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple, Union
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -348,14 +349,31 @@ class TasteLibrary:
         return vectors, rows["is_keep"].astype(int).to_numpy(), rows["shoot_id"].to_numpy()
 
 
+KEEPS_LIST = "keeps.csv"  # stands in for the copies: one row per keeper, with a filename column
+
+
+def keep_names(keeps_dir: Path) -> Set[str]:
+    """Names without extension, in lower case, of the photos in a keeps folder and in its keeps.csv."""
+    names = set()
+    for p in Path(keeps_dir).rglob("*"):
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        if p.name.lower() != KEEPS_LIST:
+            names.add(p.stem.lower())
+            continue
+        with open(p, newline="", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                name = (row.get("filename") or "").strip()
+                if name:
+                    names.add(Path(name).stem.lower())
+    return names
+
+
 def match_keeps(filenames: Iterable[str], keeps_dir: Path) -> List[str]:
     """
     Filenames whose name without extension matches a file in keeps_dir (any
-    subfolder, case-insensitive), so a JPEG export of a RAW keep still matches.
+    subfolder, case-insensitive) or its keeps.csv, so a JPEG export of a RAW keep
+    still matches.
     """
-    keep_stems = {
-        p.stem.lower()
-        for p in Path(keeps_dir).rglob("*")
-        if p.is_file() and not p.name.startswith(".")
-    }
+    keep_stems = keep_names(keeps_dir)
     return [fn for fn in filenames if Path(str(fn)).stem.lower() in keep_stems]

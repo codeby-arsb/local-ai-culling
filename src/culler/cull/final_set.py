@@ -11,7 +11,7 @@ photographer, not a verdict.
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
@@ -26,6 +26,9 @@ SAME_SCENE = 0.90
 SAME_SCENE_LATER = 0.95
 TOGETHER_SECONDS = 180
 SIMILARITY_WEIGHT = 4.0
+# The share of a shoot called good. On seven shoots with known keepers (7 to 35% of each
+# shoot), the best third held half of the keepers and 7 in 10 of the moments with one.
+GOOD_SHARE = 1 / 3
 
 
 def _similarities(vectors: np.ndarray) -> np.ndarray:
@@ -43,17 +46,19 @@ def most_alike(names: Sequence[str], vectors: np.ndarray, photo: str, n: int) ->
     return [names[i] for i in order if i != at][:n]
 
 
-def suggest(
+def in_order(
     names: Sequence[str],
     bursts: Sequence[str],
     scores: Sequence[float],
     vectors: Optional[np.ndarray],
-    target: int,
+    target: Optional[int] = None,
 ) -> List[str]:
-    """Picks target photos; vectors (one row per photo) may be None."""
+    """
+    The photos in the order they would be picked, best first, all of them or the first
+    target. The first 10 of the best 20 are the best 10. vectors (one row per photo) may be None.
+    """
     n = len(names)
-    if target >= n:
-        return list(names)
+    target = n if target is None else min(target, n)
     s = np.nan_to_num(np.asarray(scores, dtype=np.float64))
     s = (s - s.mean()) / (s.std() or 1.0)
     burst = np.array([str(b) for b in bursts])
@@ -67,7 +72,21 @@ def suggest(
         taken.append(best)
         # A second frame of a burst only comes once every burst has one.
         closeness = np.maximum(closeness, np.where(burst == burst[best], 100.0, similar[best]))
-    return [names[i] for i in sorted(taken)]
+    return [names[i] for i in taken]
+
+
+def suggest(
+    names: Sequence[str],
+    bursts: Sequence[str],
+    scores: Sequence[float],
+    vectors: Optional[np.ndarray],
+    target: int,
+) -> List[str]:
+    """Picks target photos, listed in the order of names."""
+    if target >= len(names):
+        return list(names)
+    taken = set(in_order(names, bursts, scores, vectors, target))
+    return [n for n in names if n in taken]
 
 
 def group_lookalikes(
@@ -138,6 +157,42 @@ def load_set(output_dir: Path, liked: Sequence[str]) -> Optional[Dict[str, Any]]
 
 def chosen_names(state: Optional[Dict[str, Any]]) -> List[str]:
     return [n for g in (state or {}).get("groups", []) for n in g["chosen"]]
+
+
+# --- good and not good, then the best few of the good ones ---------------------------
+# A sorted state also has "order" (every photo, best first) and "top": how many of the good
+# ones are wanted, which the photographer put in ("lift") and which they took out ("drop").
+
+
+def corrections(state: Optional[Dict[str, Any]]) -> Tuple[Set[str], Set[str]]:
+    """(photos the photographer said are good, photos they said are not)."""
+    good, bad = set(), set()
+    for g in (state or {}).get("groups", []):
+        chosen, suggested = set(g["chosen"]), set(g["suggested"])
+        good |= chosen if g["reviewed"] and suggested else chosen - suggested
+        bad |= suggested - chosen
+    return good, bad
+
+
+def ranked_good(state: Dict[str, Any]) -> List[str]:
+    """The good photos, best first: those the photographer added, then the tool's order, then those taken out."""
+    top = state.get("top") or {}
+    lift, drop = set(top.get("lift", [])), set(top.get("drop", []))
+    added = {n for g in state["groups"] for n in g["chosen"] if n not in g["suggested"]}
+    place = {n: i for i, n in enumerate(state.get("order", []))}
+
+    def rank(name):
+        return (2 if name in drop else 0 if name in lift or name in added else 1, place.get(name, len(place)))
+
+    return sorted(chosen_names(state), key=rank)
+
+
+def top_names(state: Optional[Dict[str, Any]]) -> List[str]:
+    """The photos to use: the best few when a number was given, else every chosen one."""
+    if not state or not state.get("top"):
+        return chosen_names(state)
+    good, drop = ranked_good(state), set(state["top"]["drop"])
+    return [n for n in good if n not in drop][:state["top"]["n"]]
 
 
 def log_choice(output_dir: Path, entry: Dict[str, Any]) -> None:

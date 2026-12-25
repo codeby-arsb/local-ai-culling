@@ -27,7 +27,7 @@
 
   #cull { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   #bar { display: flex; align-items: center; gap: 16px; padding: 8px 14px; }
-  #where { font-variant-numeric: tabular-nums; }
+  #where { font-variant-numeric: tabular-nums; white-space: nowrap; }
   #where b { font-weight: 600; }
   #bar .space { flex: 1; }
   .muted { color: var(--muted); }
@@ -66,6 +66,21 @@
   #like .tile.used span { background: var(--keep); color: #10240f; font-weight: 600; }
   #set h1, #like h1 { margin: 0; font-size: 20px; }
   #set header .space, #like header .space { flex: 1; }
+  #set-sub { flex-basis: 100%; margin: -6px 0 0; }
+  #set h2 { margin: 26px 0 10px; }
+  #set #chosen-title { margin-top: 0; }
+  #chosen-title:empty { display: none; }
+  #set { display: flex; flex-direction: column; padding-bottom: 0; }
+  #set > * { flex: none; }
+  #how-many { position: sticky; bottom: 0; z-index: 3; margin: auto -20px 0; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #how-many .space { flex: 1; }
+  #unused { margin-bottom: 24px; }
+  .step { min-width: 40px; font-size: 18px; line-height: 1.2; padding: 7px 0; }
+  .tile .why { right: auto; left: 6px; }
+  .crumbs { margin: 0 0 12px; display: flex; gap: 8px; overflow-wrap: anywhere; }
+  .crumbs a + a::before { content: "/"; color: var(--muted); display: inline-block; margin-right: 8px; }
+  #keys-dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 24px 20px; width: min(600px, 92vw); max-height: 88vh; overflow: auto; }
+  #keys-dialog::backdrop { background: rgba(0,0,0,.6); }
   .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
   .tile { position: relative; padding: 0; border: 0; background: none; border-radius: 4px; overflow: hidden; aspect-ratio: 3 / 2; }
   .tile img { width: 100%; height: 100%; object-fit: contain; display: block; background: #141414; }
@@ -74,6 +89,18 @@
   .tile span { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.75); border-radius: 4px; padding: 3px 7px; font-size: 12px; }
   .wall.unused { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
   .wall.unused img { opacity: .6; }
+  #set .tile { cursor: grab; }
+  #set .tile.moving { opacity: .35; }
+  #set .tile.moved { outline: 3px solid var(--keep); outline-offset: -3px; }
+  #unused .tile.moved { outline-color: var(--warn); }
+  #set-status { position: sticky; top: -18px; z-index: 3; min-height: 34px; margin: -8px 0 8px; padding: 6px 0; background: var(--bg); color: var(--text); }
+  #set-status button { padding: 2px 10px; margin-left: 8px; }
+  /* Shown only while a photo is dragged, so the other half is never a long scroll away. */
+  #drop { position: fixed; z-index: 4; left: 0; right: 0; height: 110px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 600; background: rgba(27,27,27,.94); border: 2px dashed var(--keep); color: var(--keep); }
+  #drop.up { top: 0; }
+  #drop.down { bottom: 0; border-color: var(--warn); color: var(--warn); }
+  #drop.over { background: var(--keep); color: #10240f; border-style: solid; }
+  #drop.down.over { background: var(--warn); color: #2d1a05; }
   #teach-path { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; flex: 1; min-width: 220px; }
   input[type=number] { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 84px; }
 
@@ -82,6 +109,7 @@
   h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; overflow-wrap: anywhere; }
   h2 { font-size: 16px; margin: 30px 0 8px; }
   .keys { display: grid; grid-template-columns: max-content 1fr; gap: 9px 16px; align-items: center; margin: 12px 0; }
+  .keys > kbd { justify-self: start; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
   .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; margin: 20px 0 4px; }
   #aside { margin: 14px 0; }
@@ -106,16 +134,14 @@
       <div class="wall unused" id="aside-wall"></div>
     </details>
     <div id="auto">
-      <h2>Let it pick for you</h2>
-      <p>Say how many photos you need. It picks a varied set from the whole shoot, then you check only those and swap any you don't like.</p>
-      <form class="row" id="auto-form">
-        <label for="auto-target">How many?</label>
-        <input id="auto-target" type="number" min="1" step="1" value="20" required>
-        <button id="auto-go" class="primary">Pick for me</button>
-        <button id="auto-open" type="button" hidden></button>
-      </form>
+      <h2>Let it sort them for you</h2>
+      <p>It splits the shoot into good and not good. You correct what it got wrong, then say how many you need and get the best ones.</p>
+      <div class="row">
+        <button id="auto-open" class="primary">See good and not good</button>
+        <button id="auto-go" hidden>Sort again</button>
+      </div>
       <p id="auto-result" class="result" role="status"></p>
-      <p class="muted">It learns from photos you kept on earlier shoots. Tested on six shoots, about 1 in 3 of its picks were photos the photographer had kept (1 in 5 for random picks), so expect to swap some.</p>
+      <p class="muted">It learns from photos you kept on earlier shoots. In tests on seven shoots the good ones held about half of the photos the photographer had kept, so look through the others too. Sorting again uses what it has learned since, and keeps your corrections.</p>
     </div>
     <h2>Or cull it yourself</h2>
     <p>Go through every moment and keep the frames you like. It's quick with the number keys.</p>
@@ -127,7 +153,7 @@
       <input id="teach-path" aria-label="Path of the folder with your keeps" placeholder="Paste the folder's path" spellcheck="false" autocomplete="off">
       <button>Learn from it</button>
     </form>
-    <p class="muted">The folder should hold copies with the same file names, from the whole shoot: every photo that isn't in it counts as not kept.</p>
+    <p class="muted">The folder should hold copies with the same file names, or a keeps.csv listing them, from the whole shoot: every photo that isn't in it counts as not kept.</p>
     <p id="teach-result" class="result" role="status"></p>
     <div id="keys-home"></div>
     <details id="test">
@@ -157,6 +183,8 @@
   <p class="muted">Nothing is ever deleted or moved, and every decision is saved as you make it. You can stop any time and carry on later.</p>
 </template>
 
+<dialog id="keys-dialog" aria-label="Keys"><div id="keys-here"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
+
 <div id="cull" hidden>
   <header id="bar">
     <span id="where"></span>
@@ -181,11 +209,11 @@
 </div>
 
 <main id="done" class="sheet" hidden><div>
-  <p><a href="/">All shoots</a></p>
+  <nav class="crumbs"><a href="/">All shoots</a> <a href="/cull" class="shoot-name"></a></nav>
   <h1 id="done-title"></h1>
   <p id="done-sub" class="muted"></p>
   <div class="figures" id="figures"></div>
-  <div class="row"><button id="back">Back to culling</button> <button id="to-undecided" hidden></button></div>
+  <div class="row" id="done-row"><button id="back">Back to culling</button> <button id="to-undecided" hidden></button></div>
 
   <div id="narrow">
     <h2 id="narrow-title">Too many to use? Narrow them down</h2>
@@ -199,10 +227,11 @@
     <p id="suggest-result" class="result" role="status"></p>
   </div>
 
+  <div id="use">
   <h2>Use your photos in another app</h2>
   <div class="row" id="which-row" hidden>
     <label for="which">Which photos</label>
-    <select id="which"><option value="set"></option><option value="liked"></option></select>
+    <select id="which"><option value="set"></option><option value="good"></option><option value="liked"></option></select>
   </div>
   <div class="row">
     <label for="stars">Give them</label>
@@ -215,6 +244,7 @@
     <div class="row"><button id="rate">Star the RAW files where they are</button></div>
     <p class="muted">Adds a small .xmp file next to each RAW keeper, the standard way to pass stars to Lightroom, Capture One and similar apps. Photos that already have one are skipped, so your edits are safe.</p>
     <p id="rate-result" class="result" role="status"></p>
+  </div>
   </div>
 </div></main>
 
@@ -229,15 +259,29 @@
 </main>
 
 <main id="set" hidden>
+  <nav class="crumbs"><a href="/">All shoots</a> <a href="/cull" class="shoot-name"></a></nav>
   <header>
-    <h1 id="set-title"></h1><span id="set-sub" class="muted"></span>
+    <h1 id="set-title"></h1>
     <span class="space"></span>
     <button id="check" class="primary"></button>
     <button id="set-done">Use these photos</button>
+    <p id="set-sub" class="muted"></p>
   </header>
+  <p id="set-status" role="status"></p>
+  <h2 id="chosen-title"></h2>
   <div class="wall" id="chosen"></div>
   <h2 id="unused-title"></h2>
   <div class="wall unused" id="unused"></div>
+  <form id="how-many" hidden>
+    <label for="number">How many do you need?</label>
+    <button type="button" class="step" id="fewer" aria-label="One fewer">−</button>
+    <input id="number" type="number" min="1" step="1" required>
+    <button type="button" class="step" id="more" aria-label="One more">+</button>
+    <span class="space"></span>
+    <button type="button" id="number-back"></button>
+    <button id="number-go" class="primary"></button>
+  </form>
+  <div id="drop" hidden></div>
 </main>
 
 <script>
@@ -256,7 +300,7 @@ let shoot = '', activeSeconds = 0, zoom = false, pointer = { x: .5, y: .5 };
 // ---- Time spent deciding. Pauses count for at most 30 seconds. ----
 let spent = 0, lastSeen = null;
 const tick = () => { const now = performance.now(); if (lastSeen !== null) spent += Math.min(now - lastSeen, 30000); lastSeen = now; };
-for (const type of ['keydown', 'pointermove', 'pointerdown']) window.addEventListener(type, () => { if (onScreen('cull')) tick(); }, true);
+for (const type of ['keydown', 'pointermove', 'pointerdown']) window.addEventListener(type, () => { if (onScreen('cull') || onScreen('set')) tick(); }, true);
 const takeTime = () => { tick(); const ms = spent; spent = 0; return ms; };
 
 // ---- Saving: in order, in the background, retried until it works. ----
@@ -310,7 +354,8 @@ async function load() {
   const begun = all.filter(decided).length;
   if (begun) { $('start-sub').textContent += `, ${begun.toLocaleString()} already decided`; $('go').textContent = 'Carry on culling'; }
   drawSummary(data.summary);
-  $('keys-home').append($('keys').content.cloneNode(true));
+  for (const id of ['keys-home', 'keys-here']) $(id).append($('keys').content.cloneNode(true));
+  for (const a of document.querySelectorAll('.shoot-name')) a.textContent = shoot;
 
   const half = splitPoint();
   const names = (list) => `${list[0].frames[0].filename} to ${list.at(-1).frames.at(-1).filename} (${count(photosIn(list), 'photo')})`;
@@ -319,15 +364,13 @@ async function load() {
     $('second-half').textContent = `Cull only the second half here: ${names(all.slice(half))}`;
   } else $('test').hidden = true;
   $('start-ready').hidden = false;
-  if (begun) $('go').focus(); else $('auto-target').select();
   try {
     const d = await (await fetch(`/api/cull/set?s=${shootId}`)).json();
-    if (d.set && d.set.pool === 'all') {
-      theSet = d.set;
-      $('auto-target').value = theSet.target; $('auto-go').textContent = 'Pick again'; $('auto-go').className = '';
-      $('auto-open').hidden = false; $('auto-open').className = 'primary'; $('auto-open').textContent = `Open my set (${setSize()})`;
-    }
+    theSet = d.set;
   } catch {}
+  if (begun) $('go').focus();
+  // Straight to the photos, unless they are being culled by hand.
+  else if (!theSet || theSet.pool === 'all') await openSorted();
 }
 function drawSummary(s) {
   const figure = (n, label) => { if (!n) return; const d = document.createElement('div'); d.append(Object.assign(document.createElement('b'), { textContent: n.toLocaleString() }), Object.assign(document.createElement('span'), { className: 'muted', textContent: label })); $('summary').append(d); };
@@ -418,7 +461,7 @@ function draw() {
   // In a set picked from the whole shoot, only the groups with a pick need checking.
   const list = mode === 'set' && theSet.pool === 'all' ? moments.filter(hasPick) : moments, nth = list.indexOf(m) + 1;
   $('where').append(Object.assign(document.createElement('b'), { textContent: nth ? `${mode === 'set' ? 'Pick' : 'Moment'} ${nth.toLocaleString()}` : 'Not picked' }), nth ? ` of ${list.length.toLocaleString()}` : '');
-  $('names').textContent = mode === 'set' ? `${setSize()} in your set, aiming for about ${theSet.target}.` + (many ? ' Same scene: click the best one, or Shift-click to use several.' : '') : many ? `${m.frames.length} frames` : m.frames[0].filename;
+  $('names').textContent = mode === 'set' ? (theSet.sorted ? `${count(setSize(), 'good photo')} so far.` : `${setSize()} in your set, aiming for about ${theSet.target}.`) + (many ? ' Same scene: click the best one, or Shift-click to use several.' : '') : many ? `${m.frames.length} frames` : m.frames[0].filename;
   $('fill').style.width = `${100 * (list.length - left) / list.length}%`;
 }
 function frame(f, n, face) {
@@ -467,7 +510,7 @@ function refresh() {
   document.querySelector('[data-do=all]').lastChild.textContent = mode === 'set' ? (m.frames.length > 1 ? ' Use all' : ' Use it') : m.frames.length > 1 ? ' Keep all' : ' Keep';
   document.querySelector('[data-do=none]').lastChild.textContent = mode === 'set' ? (m.frames.length > 1 ? ' Use none' : ' Don\'t use it') : m.frames.length > 1 ? ' Keep none' : ' Set aside';
   $('like-button').hidden = mode !== 'set';
-  $('finish').textContent = mode === 'set' ? 'See the set' : 'Finish';
+  $('finish').textContent = mode === 'set' ? 'See all photos' : 'Finish';
 }
 
 // ---- Zoom: every frame centred on its largest face, moving together ----
@@ -525,9 +568,11 @@ function decide() {
 function undo() {
   const last = history.pop();
   if (!last) return;
+  if (last.top !== undefined) { setTop(last.top).then(() => setStatus('Undone.')); return; }
   const decisions = {};
   last.m.frames.forEach((f, n) => { f.decision = last.before[n]; decisions[f.filename] = f.decision || 'UNDONE'; });
-  if (mode === 'set') { last.m.reviewed = last.reviewed; saveGroup(last.m); } else save(decisions, takeTime());
+  if (mode === 'set') { last.m.reviewed = last.reviewed; saveGroup(last.m, last.moved, true); } else save(decisions, takeTime());
+  if (onScreen('set')) { drawSet(); setStatus('Undone.'); return; }
   open(Math.max(0, moments.indexOf(last.m)));
   $('status').textContent = 'Undone';
 }
@@ -547,7 +592,7 @@ function finish() {
   if (mode === 'set') { showSet(); return; }
   showDone();
 }
-function showDone() {
+function showDone(toUse) {
   enter('cull', cullList);
   visible('done');
   const frames = moments.flatMap(m => m.frames), kept = frames.filter(f => f.decision === 'KEEP').length;
@@ -556,6 +601,10 @@ function showDone() {
   $('done-title').textContent = picked ? `${shoot}: your set` : left.length ? `${shoot}: so far` : `${shoot}: all decided`;
   $('done-sub').textContent = picked ? 'Picked for you from the whole shoot.' : left.length ? `${count(left.length, 'moment')} still to go.` : 'Every moment has a decision. You can still go back and change any of them.';
   $('to-undecided').hidden = !left.length || picked; $('to-undecided').textContent = 'Go to the next undecided moment';
+  // Coming from the set, using it comes first and the other choices after it.
+  useWhich = toUse || (picked ? 'set' : '');
+  if (picked || toUse) { $('use').after($('narrow')); $('narrow').append($('back')); $('done-row').prepend($('open-set')); }
+  else { $('use').before($('narrow')); $('done-row').prepend($('back')); $('suggest').after($('open-set')); }
   $('figures').hidden = picked; $('back').textContent = picked ? 'Cull it myself instead' : 'Back to culling';
   $('raw-block').hidden = !frames.some(f => /\.(arw|cr2|cr3|nef|raf|rw2|orf)$/i.test(f.filename));
   $('copy').disabled = $('rate').disabled = !all.some(m => m.frames.some(f => f.decision === 'KEEP'));
@@ -574,10 +623,10 @@ function showDone() {
 const setFrames = () => theSet.groups.flatMap(g => g.frames);
 const hasPick = (g) => g.frames.some(f => f.suggested);
 const setSize = () => setFrames().filter(f => f.decision === 'KEEP').length;
-function saveGroup(g) {
+function saveGroup(g, moved, undone) {
   push('/api/cull/set/choose', {
     frames: g.frames.map(f => f.filename), chosen: g.frames.filter(f => f.decision === 'KEEP').map(f => f.filename),
-    reviewed: !!g.reviewed, active_ms: Math.min(takeTime(), 3600000),
+    reviewed: !!g.reviewed, active_ms: Math.min(takeTime(), 3600000), moved: moved || null, undone: !!undone,
   });
 }
 async function prepareSet(liked) {
@@ -589,18 +638,33 @@ async function prepareSet(liked) {
   if (!theSet) { $('target').value = Math.max(1, Math.round(liked / 2)); return; }
   const n = setSize();
   const auto = theSet.pool === 'all';
+  if (auto) $('target').max = photosIn(all);
   $('narrow-title').textContent = auto ? 'Want a different number?' : 'Too many to use? Narrow them down';
   $('narrow-text').textContent = auto ? 'Pick again from the whole shoot. This starts the set over.' : 'Say about how many you would really use. You get a varied suggestion, then swap any photo you disagree with. Everything you kept stays kept.';
-  $('narrow').hidden = false; $('copy').disabled = $('rate').disabled = !n && !liked;
-  $('which').options[1].hidden = !liked; if (!liked) $('which').value = 'set';
+  $('narrow').hidden = !!theSet.sorted; $('copy').disabled = $('rate').disabled = !n && !liked;
+  if (theSet.sorted) $('done-row').append($('open-set'), $('back'), $('to-undecided'));
+  const best = theSet.sorted && theSet.top;
+  const offer = [[best || !theSet.sorted, best ? `My top ${best.n}` : `My set (${n})`], [theSet.sorted, `All good ones (${n})`], [liked, `Everything I kept (${d.liked})`]];
+  offer.forEach(([shown, text], i) => { const o = $('which').options[i]; o.hidden = o.disabled = !shown; o.textContent = text; });
+  if (useWhich) $('which').value = useWhich;
+  if (!$('which').value || $('which').selectedOptions[0].hidden) $('which').value = [...$('which').options].find(o => !o.hidden).value;
   $('target').value = theSet.target; $('suggest').textContent = 'Suggest again'; $('suggest').classList.remove('primary');
-  $('open-set').hidden = false; $('open-set').className = 'primary'; $('open-set').textContent = `Open my set (${n})`;
+  $('open-set').hidden = false; $('open-set').className = auto ? '' : 'primary'; $('open-set').textContent = auto ? 'Back to the photos' : `Open my set (${n})`;
   $('which-row').hidden = false;
-  $('which').options[0].textContent = `My set (${n})`; $('which').options[1].textContent = `Everything I kept (${d.liked})`;
   $('suggest-result').textContent = (auto ? '' : 'Suggesting again starts the set over.')
     + (theSet.new_keepers ? ` ${count(theSet.new_keepers, 'photo')} you kept since then ${theSet.new_keepers === 1 ? 'is' : 'are'} not in it yet.` : '');
 }
+// Groups the photographer has checked or changed since the photos were picked.
+const touched = () => !theSet ? 0 : theSet.groups.filter(g => (g.reviewed && hasPick(g)) || g.frames.some(f => (f.decision === 'KEEP') !== !!f.suggested)).length;
+let sure = null;  // the button that was told picking again starts over
 async function makeSet(button, result, target, pool) {
+  const work = touched();
+  if (work && sure !== button) {
+    sure = button; result.className = 'result bad';
+    result.textContent = `You've already checked or changed ${count(work, 'pick')} in this set. Picking again starts over. Press again if you're sure.`;
+    return;
+  }
+  sure = null;
   button.disabled = true; result.className = 'result'; result.textContent = 'Comparing your photos…';
   try {
     await waitForSaves();
@@ -613,28 +677,182 @@ async function makeSet(button, result, target, pool) {
   button.disabled = false;
 }
 $('suggest-form').onsubmit = (e) => { e.preventDefault(); makeSet($('suggest'), $('suggest-result'), +$('target').value, theSet?.pool === 'all' ? 'all' : 'liked'); };
-$('auto-form').onsubmit = (e) => { e.preventDefault(); makeSet($('auto-go'), $('auto-result'), +$('auto-target').value, 'all'); };
-$('auto-open').onclick = () => { enter('set', theSet.groups); showSet(); };
-$('open-set').onclick = () => { enter('set', theSet.groups); showSet(); };
-$('set-done').onclick = () => showDone();
+$('auto-open').onclick = () => openSorted();
+$('auto-go').onclick = () => openSorted(true);
+async function openSorted(again) {
+  const out = $('auto-result');
+  if (!again && theSet?.sorted) { enter('set', theSet.groups); view = theSet.top ? 'top' : 'sort'; showSet(); return; }
+  if (theSet && theSet.pool !== 'all' && sure !== $('auto-open')) {
+    sure = $('auto-open'); out.className = 'result bad';
+    out.textContent = 'This replaces the set you narrowed down from your own keepers. Press again if you\'re sure.'; return;
+  }
+  sure = null; out.className = 'result'; out.textContent = 'Sorting your photos…';
+  $('auto-open').disabled = $('auto-go').disabled = true;
+  try {
+    await waitForSaves();
+    const r = await post('/api/cull/set/sort', {}), d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    out.textContent = ''; theSet = d.set; enter('set', theSet.groups); history = [];
+    view = theSet.top ? 'top' : 'sort'; showSet();
+  } catch (e) { out.className = 'result bad'; out.textContent = e.message || 'That did not work. Is the tool still running in the terminal?'; }
+  $('auto-open').disabled = $('auto-go').disabled = false;
+}
+for (const a of document.querySelectorAll('.shoot-name')) a.onclick = async (e) => {
+  e.preventDefault(); await waitForSaves(); enter('cull', cullList); $('auto-go').hidden = !theSet?.sorted; visible('start'); $('start').scrollTop = 0;
+};
+$('open-set').onclick = () => theSet.sorted ? openSorted() : (enter('set', theSet.groups), showSet());
+$('set-done').onclick = () => showDone('set');
 $('check').onclick = () => open(Math.max(0, moments.findIndex(m => !m.reviewed)));
-function showSet() {
-  visible('set'); $('set').scrollTop = 0;
+let view = 'sort', useWhich = '';  // view: 'sort' is good and not good, 'top' the best few of the good ones
+async function showSet() {
+  if (!onScreen('set')) lastSeen = performance.now();
+  visible('set'); $('set').scrollTop = 0; tiles.clear(); setStatus('');
+  // The good ones may have changed while looking at them one by one.
+  if (theSet.sorted && view === 'top') await setTop(theSet.top); else drawSet();
+}
+const goodCount = () => setSize() - (view === 'top' ? theSet.top.drop.length : 0);
+async function setTop(top) {
+  try {
+    await waitForSaves();
+    const r = await post('/api/cull/set/top', top || {}), d = await r.json();
+    if (!r.ok) throw new Error(d.message);
+    theSet.ranked = d.set.ranked; theSet.top = d.set.top; view = theSet.top ? 'top' : 'sort';
+    problem(''); drawSet(); return true;
+  } catch (e) { problem(e.message || 'That did not work. Is the tool still running in the terminal?'); return false; }
+}
+const bestFew = () => theSet.ranked.filter(n => !theSet.top.drop.includes(n)).slice(0, theSet.top.n);
+function drawNumber() {
+  $('how-many').hidden = !theSet.sorted;
+  if (!theSet.sorted) return;
+  const most = goodCount(), top = view === 'top';
+  $('number').max = most;
+  if (top) $('number').value = theSet.top.n;
+  else if (!+$('number').value || +$('number').value > most) $('number').value = Math.min(20, most);
+  $('number-back').textContent = top ? 'Back to good and not good' : `Use all ${most} good ones`;
+  $('number-back').disabled = $('number-go').disabled = $('number').disabled = !most;
+  sayNumber();
+}
+function sayNumber() {
+  const n = +$('number').value;
+  $('fewer').disabled = n <= 1; $('more').disabled = n >= goodCount();
+  $('number-go').textContent = view === 'top' ? (n === 1 ? 'Use this photo' : `Use these ${n} photos`) : n === 1 ? 'Show the best one' : `Show my top ${n || ''}`;
+}
+let typing;
+function numberChanged() {
+  sayNumber(); clearTimeout(typing);
+  if (view === 'top') typing = setTimeout(applyNumber, 250);
+}
+async function applyNumber() {
+  clearTimeout(typing);
+  if (view !== 'top' || !$('number').value || !$('number').checkValidity() || +$('number').value === theSet.top.n) return;
+  setStatus('');
+  await setTop({ ...theSet.top, n: +$('number').value });
+}
+$('number').oninput = numberChanged;
+$('fewer').onclick = () => { $('number').value = Math.max(1, +$('number').value - 1); numberChanged(); };
+$('more').onclick = () => { $('number').value = Math.min(goodCount(), +$('number').value + 1); numberChanged(); };
+$('number-back').onclick = async () => {
+  if (view !== 'top') { showDone('good'); return; }
+  view = 'sort'; history = []; showSet();
+};
+$('how-many').onsubmit = async (e) => {
+  e.preventDefault();
+  if (view === 'top') { await applyNumber(); showDone('set'); return; }
+  const before = theSet.top || { lift: [], drop: [] };
+  if (await setTop({ ...before, n: +$('number').value })) { history = []; $('set').scrollTop = 0; setStatus(''); }
+};
+const tiles = new Map();  // filename: its tile, moved rather than made again so photos never flicker
+function drawSet() {
+  drawNumber();
+  if (theSet.sorted) { drawSorted(); return; }
+  $('check').hidden = $('set-done').hidden = false; $('chosen-title').textContent = '';
   const n = setSize(), left = moments.filter(m => !m.reviewed).length, unused = setFrames().length - n;
   $('set-title').textContent = `Your set: ${count(n, 'photo')}`;
-  $('set-sub').textContent = `You asked for about ${theSet.target}${theSet.pool === 'all' ? ', picked from the whole shoot' : ''}.` + (left ? '' : ' All checked.');
+  $('set-sub').textContent = `You asked for about ${theSet.target}${theSet.pool === 'all' ? ', picked from the whole shoot' : ''}.` + (left ? '' : ' All checked.') + ' Drag photos up to use them, down to take them out. Click one to see it large.';
   $('check').textContent = left === moments.filter(m => theSet.pool !== 'all' || hasPick(m)).length ? 'Check them one by one' : left ? `Carry on checking (${left} left)` : 'Go through them again';
+  $('check').className = left ? 'primary' : ''; $('set-done').className = left ? '' : 'primary';
   $('unused-title').textContent = !unused ? '' : theSet.pool === 'all' ? `Not picked (${unused})` : `Good, but not used (${unused})`;
-  const tile = (g, f, label) => {
-    const b = document.createElement('button'); b.className = 'tile'; b.title = f.filename;
-    b.setAttribute('aria-label', `${f.filename}, compare with look-alikes`);
-    b.append(Object.assign(new Image(), { src: img(f.filename, 'thumb'), alt: '', loading: 'lazy' }));
-    if (label) b.append(Object.assign(document.createElement('span'), { textContent: label }));
-    b.onclick = () => open(moments.indexOf(g)); return b;
+  $('chosen').replaceChildren(...tilesOf(f => f.decision === 'KEEP', true));
+  $('unused').replaceChildren(...tilesOf(f => f.decision !== 'KEEP'));
+}
+const tilesOf = (want, up) => moments.flatMap(g => g.frames.filter(want).map(f => tileOf(g, f, up)));
+function tileOf(g, f, up) {
+  if (!tiles.has(f.filename)) tiles.set(f.filename, setTile(g, f));
+  const b = tiles.get(f.filename), others = g.frames.filter(x => x.decision !== 'KEEP').length;
+  b.lastChild.textContent = f.why || `${others} like it`; b.lastChild.hidden = !f.why && (!up || !others);
+  return b;
+}
+function drawSorted() {
+  const top = view === 'top', good = setSize(), bad = setFrames().length - good, unseen = moments.filter(g => hasPick(g) && !g.reviewed).length;
+  $('check').hidden = top; $('set-done').hidden = true; $('check').className = '';
+  $('check').textContent = unseen ? 'Check the good ones one by one' : 'Go through the good ones again';
+  if (top) {
+    const best = bestFew(), chosen = new Set(best), where = new Map(moments.flatMap(g => g.frames.map(f => [f.filename, [g, f]])));
+    const rest = theSet.ranked.filter(n => !chosen.has(n)), make = (names, up) => names.filter(n => where.has(n)).map(n => tileOf(...where.get(n), up));
+    $('set-title').textContent = best.length === 1 ? 'The best one' : `Your top ${best.length}`;
+    $('set-sub').textContent = `The best of ${count(good, 'good photo')}, best first. Change the number below, or drag photos in and out.`;
+    $('chosen-title').textContent = '';
+    $('unused-title').textContent = rest.length ? `Also good (${rest.length})` : '';
+    $('chosen').replaceChildren(...make(best)); $('unused').replaceChildren(...make(rest));
+    return;
+  }
+  $('set-title').textContent = shoot;
+  $('set-sub').textContent = 'This is what the tool thinks. Drag any photo it got wrong, up or down. Click one to see it large.';
+  $('chosen-title').textContent = `Good (${good})`; $('unused-title').textContent = `Not good (${bad})`;
+  $('chosen').replaceChildren(...tilesOf(f => f.decision === 'KEEP')); $('unused').replaceChildren(...tilesOf(f => f.decision !== 'KEEP'));
+}
+function setTile(g, f) {
+  const b = document.createElement('div');  // Firefox cannot drag a <button>
+  b.className = 'tile'; b.title = f.filename; b.tabIndex = 0; b.draggable = true;
+  b.setAttribute('role', 'button'); b.setAttribute('aria-label', `${f.filename}, compare with look-alikes`);
+  b.append(Object.assign(new Image(), { src: img(f.filename, 'thumb'), alt: '', loading: 'lazy', draggable: false }), document.createElement('span'));
+  b.onclick = () => open(moments.indexOf(g));
+  b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); b.click(); } };
+  b.ondragstart = (e) => {
+    dragged = { g, f, b, use: theSet.sorted && view === 'top' ? !bestFew().includes(f.filename) : f.decision !== 'KEEP' };
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', f.filename);
+    b.classList.add('moving');
+    // Changing the page inside dragstart makes Chrome cancel the drag.
+    setTimeout(() => {
+      if (!dragged) return;
+      $('drop').className = dragged.use ? 'up' : 'down';
+      $('drop').textContent = theSet.sorted && view === 'sort' ? (dragged.use ? 'Drop here if it\'s good' : 'Drop here if it\'s not good') : dragged.use ? 'Drop here to use this photo' : 'Drop here to take it out';
+      $('drop').hidden = false;
+    });
   };
-  const pick = (want, label) => moments.flatMap(g => g.frames.filter(f => (f.decision === 'KEEP') === want).map(f => tile(g, f, label(g))));
-  $('chosen').replaceChildren(...pick(true, g => { const o = g.frames.filter(f => f.decision !== 'KEEP').length; return o ? `${o} like it` : ''; }));
-  $('unused').replaceChildren(...pick(false, () => ''));
+  b.ondragend = () => { b.classList.remove('moving'); $('drop').hidden = true; dragged = null; };
+  return b;
+}
+let dragged = null;
+// The other half of the page counts as well as the bar.
+const canDrop = (e) => dragged && (e.target === $('drop') || (e.clientY < $('unused-title').getBoundingClientRect().top) === dragged.use);
+$('set').addEventListener('dragover', (e) => {
+  const ok = canDrop(e);
+  if (ok) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+  $('drop').classList.toggle('over', !!ok);
+});
+$('set').addEventListener('drop', async (e) => {
+  if (!canDrop(e)) return;
+  e.preventDefault();
+  const { g, f, b, use } = dragged, line = $('unused-title').getBoundingClientRect().top, inTop = theSet.sorted && view === 'top', name = f.filename;
+  if (inTop) {
+    const t = theSet.top, without = (list) => list.filter(n => n !== name);
+    // Putting one in makes room for it; taking one out brings in the next best.
+    if (!await setTop(use ? { n: t.n + 1, lift: [...without(t.lift), name], drop: without(t.drop) } : { n: t.n, lift: without(t.lift), drop: [...without(t.drop), name] })) return;
+    history.push({ top: t });
+  } else {
+    history.push({ m: g, before: g.frames.map(x => x.decision), reviewed: g.reviewed, moved: name });
+    f.decision = use ? 'KEEP' : 'REJECT'; g.reviewed = true; saveGroup(g, name);
+    drawSet();
+  }
+  // The set grew or shrank by a row: keep the photos below where they were on screen.
+  if (use) $('set').scrollTop += $('unused-title').getBoundingClientRect().top - line;
+  for (const x of tiles.values()) x.classList.toggle('moved', x === b);
+  setStatus(inTop ? `${name} ${use ? 'is in' : 'is out'}. Your top ${theSet.top.n}.` : theSet.sorted ? `${name} is ${use ? 'good' : 'not good'} now. ${count(setSize(), 'good photo')}.` : `${name} ${use ? 'is in your set now' : 'is out of your set'} (${count(setSize(), 'photo')}).`, true);
+});
+function setStatus(text, canUndo) {
+  $('set-status').textContent = text;
+  if (canUndo) $('set-status').append(Object.assign(document.createElement('button'), { textContent: 'Undo', onclick: undo }));
 }
 
 // ---- Learning from a folder of keeps ----
@@ -669,7 +887,7 @@ async function moreLike() {
     names = d.like;
   } catch (e) { $('status').textContent = e.message; return; }
   tick(); visible('like'); $('like').scrollTop = 0;
-  const say = () => { $('like-sub').textContent = `Click a photo to add it to your set or take it out. ${count(setSize(), 'photo')} in your set.`; };
+  const say = () => { $('like-sub').textContent = `Click a photo to ${theSet.sorted ? 'mark it as good or not good' : 'add it to your set or take it out'}. ${count(setSize(), 'photo')} ${theSet.sorted ? 'marked good' : 'in your set'}.`; };
   say();
   $('like-ref').replaceChildren(Object.assign(new Image(), { src: img(f.filename, 'preview'), alt: f.filename }));
   const where = new Map(theSet.groups.flatMap(g => g.frames.map(x => [x.filename, [g, x]])));
@@ -679,11 +897,11 @@ async function moreLike() {
     const label = document.createElement('span'), show = () => {
       const used = x.decision === 'KEEP';
       b.classList.toggle('used', used); b.setAttribute('aria-pressed', used);
-      b.setAttribute('aria-label', `${n}, ${used ? 'in your set' : 'not in your set'}`);
-      label.textContent = 'in your set'; label.hidden = !used;
+      b.setAttribute('aria-label', `${n}, ${used ? '' : 'not '}${theSet.sorted ? 'good' : 'in your set'}`);
+      label.textContent = theSet.sorted ? 'good' : 'in your set'; label.hidden = !used;
     };
     b.append(Object.assign(new Image(), { src: img(n, 'thumb'), alt: '', loading: 'lazy' }), label);
-    b.onclick = () => { x.decision = x.decision === 'KEEP' ? 'REJECT' : 'KEEP'; saveGroup(g); history = []; show(); say(); };
+    b.onclick = () => { x.decision = x.decision === 'KEEP' ? 'REJECT' : 'KEEP'; saveGroup(g, n); history = []; show(); say(); };
     show(); return b;
   }));
   $('like-back').onclick = () => open(here); $('like-back').focus();
@@ -691,7 +909,7 @@ async function moreLike() {
 
 const waitForSaves = async () => { while (queue.length) await new Promise(done => setTimeout(done, 60)); };
 $('finish').onclick = finish;
-$('help').onclick = () => { enter('cull', cullList); visible('start'); };
+$('help').onclick = () => $('keys-dialog').showModal();
 $('back').onclick = () => moments.length && open(Math.min(at, moments.length - 1));
 $('to-undecided').onclick = () => open(moments.findIndex(m => !decided(m)));
 try { $('stars').value = localStorage.getItem('cull-stars') || '1'; } catch {}
@@ -735,6 +953,8 @@ $('rate').onclick = () => handOver($('rate'), $('rate-result'), '/api/cull/rate-
 
 // ---- Keyboard ----
 window.addEventListener('keydown', (e) => {
+  if (onScreen('set') && (e.metaKey || e.ctrlKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); return; }
+  if ($('keys-dialog').open) return;
   if (!onScreen('cull') || e.ctrlKey || e.altKey) return;
   if (e.metaKey) { if (e.code === 'KeyZ') { e.preventDefault(); undo(); } return; }
   const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);

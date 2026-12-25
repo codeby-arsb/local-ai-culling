@@ -106,19 +106,19 @@ def known_photos(output_dir: Path) -> Dict[str, Dict[str, str]]:
 REJECT_WORDS = (("softer", "blurry"), ("Eyes closed", "eyes closed"), ("black", "too dark"), ("white", "too bright"))
 
 
+def reject_reasons(output_dir: Path) -> Dict[str, str]:
+    """{filename: why the analysis set it aside}, in words for the photographer."""
+    return {
+        fn: next((words for sign, words in REJECT_WORDS if sign in (row.get("Reasons") or "")), "clear fault")
+        for fn, row in known_photos(output_dir).items() if row.get("Decision") == "REJECT"
+    }
+
+
 def summarise(output_dir: Path) -> Dict[str, Any]:
     """What is in the shoot: people, groups, and what the analysis set aside and why."""
     rows = known_photos(output_dir).values()
     faces = [int(float(r["Face Count"])) for r in rows if r.get("Face Count")]
     times = sorted(fr["_time"] for frames in _shoot_frames(output_dir) for fr in frames if fr["_time"])
-    aside = []
-    for row in rows:
-        if row.get("Decision") == "REJECT":
-            reasons = row.get("Reasons") or ""
-            aside.append({
-                "filename": row["Filename"],
-                "why": next((words for sign, words in REJECT_WORDS if sign in reasons), "clear fault"),
-            })
     return {
         "alone": sum(n == 1 for n in faces),
         "few": sum(2 <= n <= 4 for n in faces),
@@ -126,7 +126,7 @@ def summarise(output_dir: Path) -> Dict[str, Any]:
         "no_face": sum(n == 0 for n in faces),
         "from": times[0] if times else None,
         "to": times[-1] if times else None,
-        "aside": aside,
+        "aside": [{"filename": fn, "why": why} for fn, why in reject_reasons(output_dir).items()],
     }
 
 
