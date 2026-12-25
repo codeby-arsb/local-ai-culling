@@ -236,6 +236,9 @@ class TestLearningOnThePage(unittest.TestCase):
         self.addCleanup(self._dir.cleanup)
         self.tmp = Path(self._dir.name)
         self.out = self._output(self.tmp, "s", 1, "id-s")
+        export = pd.read_csv(self.out / "final_export.csv")
+        export["Duplicate Group"] = [f"burst{i // 4}" for i in range(len(export))]
+        export.to_csv(self.out / "final_export.csv", index=False)
         previous = fs._OUTPUT_DIR
         self.addCleanup(lambda: setattr(fs, "_OUTPUT_DIR", previous))
         fs.open_shoot(self.out)

@@ -42,8 +42,15 @@ def test_every_photo_is_in_exactly_one_small_group():
 
 
 def test_burst_mates_are_compared_together():
-    groups = group_lookalikes(NAMES, BURSTS, np.random.default_rng(1).random((6, 4)), ["p0", "p4", "p5"])
+    groups = group_lookalikes(NAMES, BURSTS, None, ["p0", "p4", "p5"])
     assert groups == [["p0", "p1", "p2"], ["p3", "p4"], ["p5"]]
+
+
+def test_unrelated_photos_are_never_put_together():
+    # p0 and p1 show one scene, p2 to p4 another, p5 a third. Every photo is its own burst.
+    scene = np.eye(3)[[0, 0, 1, 1, 1, 2]] + np.random.default_rng(2).normal(size=(6, 3)) * 0.02
+    groups = group_lookalikes(NAMES, NAMES, scene, ["p0", "p5"])
+    assert groups == [["p0", "p1"], ["p2", "p3", "p4"], ["p5"]]
 
 
 @pytest.fixture

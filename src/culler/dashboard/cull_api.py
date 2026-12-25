@@ -219,7 +219,8 @@ def _pick(frames: List[Dict[str, Any]], target: int):
     suggested = fin.suggest(
         names, bursts, [scores.get(n, np.nan) for n in names], vectors if from_model else None, target
     )
-    return names, bursts, vectors, suggested
+    # Tiny thumbnails cannot tell whether two photos show the same scene; bursts can.
+    return names, bursts, vectors if from_model else None, suggested
 
 
 @router.get("/api/cull/set")

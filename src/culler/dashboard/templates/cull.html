@@ -418,7 +418,7 @@ function draw() {
   // In a set picked from the whole shoot, only the groups with a pick need checking.
   const list = mode === 'set' && theSet.pool === 'all' ? moments.filter(hasPick) : moments, nth = list.indexOf(m) + 1;
   $('where').append(Object.assign(document.createElement('b'), { textContent: nth ? `${mode === 'set' ? 'Pick' : 'Moment'} ${nth.toLocaleString()}` : 'Not picked' }), nth ? ` of ${list.length.toLocaleString()}` : '');
-  $('names').textContent = mode === 'set' ? `${setSize()} in your set, aiming for about ${theSet.target}` : many ? `${m.frames.length} frames` : m.frames[0].filename;
+  $('names').textContent = mode === 'set' ? `${setSize()} in your set, aiming for about ${theSet.target}.` + (many ? ' Same scene: click the best one, or Shift-click to use several.' : '') : many ? `${m.frames.length} frames` : m.frames[0].filename;
   $('fill').style.width = `${100 * (list.length - left) / list.length}%`;
 }
 function frame(f, n, face) {
@@ -460,12 +460,12 @@ function refresh() {
   }
   const pending = mode === 'set' || marks.size > 0 && !(decided(m) && m.frames.every((f, n) => (f.decision === 'KEEP') === marks.has(n)));
   $('marked').hidden = !pending;
-  $('marked').textContent = mode === 'set' ? (marks.size ? `Use ${marks.size === 1 ? 'this one' : `these ${marks.size}`} (Enter)` : 'Use none (Enter)') : `Keep ${marks.size} marked (Enter)`;
+  $('marked').textContent = mode === 'set' ? (marks.size ? `Use ${marks.size === 1 ? 'this one' : `these ${marks.size}`} (Enter)` : m.frames.length > 1 ? 'Use none (Enter)' : 'Don\'t use it (Enter)') : `Keep ${marks.size} marked (Enter)`;
   document.querySelector('[data-do=undo]').disabled = !history.length;
   document.querySelector('[data-do=prev]').disabled = at === 0;
   document.querySelector('[data-do=next]').disabled = at === moments.length - 1;
-  document.querySelector('[data-do=all]').lastChild.textContent = mode === 'set' ? ' Use all' : m.frames.length > 1 ? ' Keep all' : ' Keep';
-  document.querySelector('[data-do=none]').lastChild.textContent = mode === 'set' ? ' Use none' : m.frames.length > 1 ? ' Keep none' : ' Set aside';
+  document.querySelector('[data-do=all]').lastChild.textContent = mode === 'set' ? (m.frames.length > 1 ? ' Use all' : ' Use it') : m.frames.length > 1 ? ' Keep all' : ' Keep';
+  document.querySelector('[data-do=none]').lastChild.textContent = mode === 'set' ? (m.frames.length > 1 ? ' Use none' : ' Don\'t use it') : m.frames.length > 1 ? ' Keep none' : ' Set aside';
   $('like-button').hidden = mode !== 'set';
   $('finish').textContent = mode === 'set' ? 'See the set' : 'Finish';
 }
