@@ -275,7 +275,7 @@ See [ROADMAP.md](docs/ROADMAP.md) for the full list.
 ## Platform support
 
 - **macOS on Apple Silicon** is the only platform tested by hand.
-- **Linux, Windows and macOS** are covered by GitHub Actions CI: installation, linting and the unit tests with Python 3.11 (and Python 3.12 on Linux), plus a pipeline smoke run on synthetic images.
+- **Linux and Windows** are checked by GitHub Actions on every update, and macOS on request: installation, linting and the unit tests with Python 3.11 (and Python 3.12 on Linux), plus a pipeline smoke run on synthetic images.
 - **Real-shoot testing on Windows and Linux** hasn't been done yet, and reports are welcome.
 - **Speed:** about 0.16 s per photo for 24–33-megapixel JPEGs on a 10-core Apple Silicon Mac, so a 1,000-photo shoot takes under 3 minutes. Everything runs on the CPU, on several cores at once.
 

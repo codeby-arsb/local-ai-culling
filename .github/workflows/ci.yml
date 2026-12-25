@@ -1,3 +1,5 @@
+# Mac checks are in ci-macos.yml, started by hand: GitHub often has no free Mac, and a
+# check that never gets one marks the whole run as failed.
 name: CI
 
 on:
@@ -23,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11"]
         include:
           - os: ubuntu-latest
@@ -70,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11"]
 
     steps:
