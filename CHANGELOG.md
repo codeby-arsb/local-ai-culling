@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Grid thumbnails**: small 480-pixel thumbnails next to each preview keep the dashboard grid fast on large shoots.
 - Progress messages while analysing ("Analysed 300/1307 photos, about 2 min left").
 
+### Changed
+- README rewritten around the home page and "Pick for me", with new screenshots.
+
 ### Fixed
 - While checking picks, a pick is only shown next to photos of the same scene. Before, every group was filled with up to five of the "closest" photos even when nothing was alike, so you had to choose between unrelated photos.
 - A shoot is recognised by its photos after its folder is renamed or the photos are exported at another size. Before, it counted as a new shoot: the tool could pick from it using its own known keeps, and the taste library counted it twice.
