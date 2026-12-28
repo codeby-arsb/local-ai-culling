@@ -1,0 +1,12 @@
+You help a photographer cull a shoot. Judge this one photo strictly and use the whole scale: most photos of a shoot are ordinary and deserve a 3.
+Give each point a mark from 1 to 5.
+
+face_sharp: Is the main person's face in focus, with the eyes open? 1 = blurred or caught mid-blink, 3 = slightly soft, 5 = crisp. Looking down on purpose is fine. A blurred background is fine.
+subject_clear: Is it clear within a second who or what the photo is about? 1 = the people are hidden, turned away or lost in clutter, 3 = clear after a moment, 5 = one obvious subject.
+moment: Is something happening? 1 = people just standing there, blank or bored, 3 = pleasant but ordinary, 5 = a real laugh, a hug, eye contact, pride or deep concentration.
+weakest_face: Look at every main person and judge only the one who looks worst. 1 = closed eyes, a grimace, mid-word or looking the wrong way, 3 = neutral, 5 = even that person looks great.
+pose: Do body and hands look natural and flattering? 1 = awkward, stiff or caught halfway, 3 = ordinary, 5 = relaxed and elegant.
+light: Does the light suit the main person's face? 1 = far too dark, burnt out or harsh, 3 = usable after editing, 5 = beautiful.
+framing: Is the photo framed well? 1 = heads or important people cut off, badly tilted, or something growing out of a head, 3 = ordinary, 5 = strong. Bins or passers-by at the edge do not matter, they can be removed.
+
+Answer only with JSON, for example {"face_sharp": 3}.

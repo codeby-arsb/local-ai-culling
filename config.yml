@@ -34,7 +34,7 @@ shoots:
 aesthetic:
   enabled: auto
 
-# Emotion score: how well the people in a photo carry an expression. Only "Pick for me"
+# Second look: expressions and a culling checklist on the best photos. Only "Pick for me"
 # uses it, on the most promising photos; never rejects. Needs a Mac with Apple silicon and
 # requirements-emotion.txt. auto = use it when it is installed, false = never.
 emotion:

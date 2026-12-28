@@ -1,6 +1,6 @@
 """
 Writes keeps.csv into a folder of copied keepers, so the copies are no longer needed to
-remember what was kept. Never deletes anything: it says which copies hold nothing that the
+remember what was kept (rejects.csv when the folder's name ends in "rejects"). Never deletes anything: it says which copies hold nothing that the
 shoot folder or the list doesn't have, and which hold something more (such as edits).
 
 python scripts/keeps_to_csv.py path/to/shoot path/to/shoot_my_keeps
@@ -21,7 +21,7 @@ NOT_AN_EDIT = {"CropTop": "0", "CropLeft": "0", "CropBottom": "1", "CropRight": 
 
 
 def _files(folder: Path):
-    return sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".") and p.name != "keeps.csv")
+    return sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".") and p.name not in ("keeps.csv", "rejects.csv"))
 
 
 def _picture(data: bytes) -> bytes:
@@ -78,7 +78,8 @@ def main(argv=None) -> int:
     for folder in (args.shoot, args.keeps):
         if not folder.is_dir():
             raise SystemExit(f"Folder not found: {folder}")
-    target = args.keeps / "keeps.csv"
+    kind = "rejects" if args.keeps.name.lower().endswith("rejects") else "keeps"
+    target = args.keeps / f"{kind}.csv"
     if target.exists():
         raise SystemExit(f"{target} is already there; it was left as it is.")
     originals = {}
@@ -90,7 +91,7 @@ def main(argv=None) -> int:
     others = [p for p in found if p.suffix.lower() in SIDECARS | {".acr"}]
     photos = [p for p in found if p not in others]
     if not photos:
-        raise SystemExit("There are no photos in the keeps folder.")
+        raise SystemExit("There are no photos in that folder.")
     with ThreadPoolExecutor(4) as pool:
         rows = list(pool.map(lambda p: compare(p, originals), photos))
     sidecar_stars = {p.stem.lower(): _stars(p.read_bytes()) for p in others if p.suffix.lower() == ".xmp"}
@@ -104,7 +105,7 @@ def main(argv=None) -> int:
         writer.writeheader()
         writer.writerows(rows)
     stay = [r for r in rows if r["keep_copy_because"]]
-    print(f"{args.keeps.name}: {len(rows)} keepers listed; {len(rows) - len(stay)} copies hold nothing extra, "
+    print(f"{args.keeps.name}: {len(rows)} {kind} listed; {len(rows) - len(stay)} copies hold nothing extra, "
           f"{len(stay)} should stay; {len(others)} other files not looked into.")
     for why in sorted({r["keep_copy_because"] for r in stay}):
         print(f"  {sum(r['keep_copy_because'] == why for r in stay)}: {why}")

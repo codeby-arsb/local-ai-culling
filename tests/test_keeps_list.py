@@ -71,6 +71,15 @@ def test_the_list_alone_teaches_the_same_as_the_copies(folders):
     assert match_keeps(everything, keeps) == with_copies == ["a.jpg", "c.jpg"]
 
 
+def test_a_rejects_folder_gets_its_own_list(folders):
+    shoot, keeps, photos = folders
+    rejects = keeps.with_name("shoot_my_rejects")
+    rejects.mkdir()
+    (rejects / "b.jpg").write_bytes(photos["b"])
+    script.main([str(shoot), str(rejects)])
+    assert [p.name for p in sorted(rejects.iterdir())] == ["b.jpg", "rejects.csv"]
+
+
 def test_same_name_twice_in_the_shoot_is_refused(folders):
     shoot, keeps, photos = folders
     (shoot / "a.jpg").write_bytes(photos["b"])

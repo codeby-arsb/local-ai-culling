@@ -1,9 +1,12 @@
 """
-Optional emotion score: how well the people in a photo carry an expression (1 to 5),
-from the PortraitAes vision model. Only "Pick for me" uses it; it never rejects a photo.
+Optional second look at the most promising photos, by the PortraitAes vision model: how
+well the people carry an expression, and seven marks from a culling checklist (is the main
+face sharp, how does the worst-looking person look, ...), each 1 to 5. Only the order of
+the photos depends on it; it never rejects one.
 
-It takes about 1.6 s per photo on an M5, so only the most promising photos of a shoot are
-scored, the best fifth by what earlier shoots taught. Needs a Mac with Apple silicon, the
+It takes about 3.5 s per photo on an M5, so only the best fifth of a shoot, by what earlier
+shoots taught, gets both. The other frames of those bursts get the emotion score alone, to
+choose the best frame. Needs a Mac with Apple silicon, the
 package in requirements-emotion.txt and the model, which --setup downloads and shrinks.
 
 python -m culler.ai.emotion --setup         download the model (once)
@@ -19,6 +22,7 @@ import platform
 import shutil
 import sys
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
@@ -33,7 +37,8 @@ MODEL_ID = "portraitaes-9b-4bit-emotion-v1"
 MODEL_FOLDER = "portraitaes-4bit"
 MODEL_REPO = "Junzou/PortraitAes"
 SCORES_FILENAME = "emotion_scores.json"
-PROMPT_PATH = Path(__file__).parent / "prompts" / "portraitaes_emotion.txt"
+PROMPTS = Path(__file__).parent / "prompts"
+EMOTION_KEY = "emotion_score"
 INSTALL_HINT = "pip install -r requirements-emotion.txt, then python -m culler.ai.emotion --setup"
 
 SHARE = 0.2  # of the shoot that is scored...
@@ -44,6 +49,15 @@ SAVE_EVERY = 20
 # 44 without the emotion score. Photos that were not scored count as a little below average.
 WEIGHT = 0.5
 UNSCORED = -0.5
+# How much each mark of the checklist says about what was kept, learned on seven shoots of one
+# photographer. On four later shoots, picking as many photos as were kept (101), it raised
+# keeps from 47 to 50 and lowered photos they had rejected from 12 to 9.
+CHECKLIST = {
+    "face_sharp": 0.224, "subject_clear": -0.068, "moment": -0.076, "weakest_face": 0.330,
+    "pose": -0.031, "light": -0.027, "framing": 0.089,
+}
+# Usual differences within a burst, to weigh the ranking and the emotion score equally there.
+RANK_SPREAD, EMOTION_SPREAD = 0.328, 0.179
 
 
 def packages_installed() -> bool:
@@ -87,6 +101,13 @@ def people_box(faces: Sequence[Sequence[float]], width: int, height: int):
     )
 
 
+def _whole(preview: Path) -> Image.Image:
+    with Image.open(preview) as img:
+        img = img.convert("RGB")
+    img.thumbnail((IMAGE_SIDE, IMAGE_SIDE))
+    return img
+
+
 def _people(preview: Path, meta: Dict[str, Any]) -> Image.Image:
     with Image.open(preview) as img:
         img = img.convert("RGB")
@@ -101,10 +122,14 @@ def _people(preview: Path, meta: Dict[str, Any]) -> Image.Image:
 # --- model -----------------------------------------------------------------------
 
 
-def load_scorer() -> Callable[[Image.Image], float]:
+Reader = Callable[[Image.Image], List[float]]
+
+
+def load_reader() -> Callable[[str, Sequence[str]], Reader]:
     """
-    The model reads its long instructions once and they are reused for every photo. The
-    score is the average of the marks 1 to 5, weighted by how likely the model finds each.
+    Loads the model once; reader(prompt file, keys) then gives a function that marks a photo
+    for each key. The long instructions are read once and reused for every photo. A mark is
+    the average of 1 to 5, weighted by how likely the model finds each.
     """
     import mlx.core as mx
     from mlx_vlm import load
@@ -116,15 +141,8 @@ def load_scorer() -> Callable[[Image.Image], float]:
     def encode(text):
         return tokenizer.encode(text, add_special_tokens=False)
 
-    prompt = processor.apply_chat_template(
-        [{"role": "system", "content": PROMPT_PATH.read_text(encoding="utf-8").strip()},
-         {"role": "user", "content": [{"type": "image"}]}],
-        add_generation_prompt=True, tokenize=False, enable_thinking=False,
-    )
     image_start = encode("<|vision_start|>")[0]
-    marks = mx.array([encode(str(d))[0] for d in range(1, 6)])
-    question = mx.array([encode('{"emotion_score": ')])
-    instructions = None
+    digits = mx.array([encode(str(d))[0] for d in range(1, 6)])
 
     def copy_of(cache):
         fresh = language.make_cache()
@@ -137,34 +155,49 @@ def load_scorer() -> Callable[[Image.Image], float]:
                 new.cache = [None if x is None else mx.array(x) for x in old.cache]
         return fresh
 
-    def score(image: Image.Image) -> float:
-        nonlocal instructions
-        inputs = processor(text=[prompt], images=[image], return_tensors="np")
-        ids = mx.array(inputs["input_ids"])
-        start = inputs["input_ids"][0].tolist().index(image_start)
-        embedded = model.get_input_embeddings(
-            ids, mx.array(inputs["pixel_values"]), image_grid_thw=mx.array(inputs["image_grid_thw"])
+    def reader(prompt_file: str, keys: Sequence[str]) -> Reader:
+        prompt = processor.apply_chat_template(
+            [{"role": "system", "content": (PROMPTS / prompt_file).read_text(encoding="utf-8").strip()},
+             {"role": "user", "content": [{"type": "image"}]}],
+            add_generation_prompt=True, tokenize=False, enable_thinking=False,
         )
-        positions = embedded.position_ids
+        questions = [mx.array([encode('{"' + key + '": ')]) for key in keys]
+        instructions = None
 
-        def read(cache, a, b):
-            language(ids[:, a:b], inputs_embeds=embedded.inputs_embeds[:, a:b], cache=cache,
-                     position_ids=positions[..., a:b])
-            mx.eval([c.state for c in cache])
+        def marks(image: Image.Image) -> List[float]:
+            nonlocal instructions
+            inputs = processor(text=[prompt], images=[image], return_tensors="np")
+            ids = mx.array(inputs["input_ids"])
+            start = inputs["input_ids"][0].tolist().index(image_start)
+            embedded = model.get_input_embeddings(
+                ids, mx.array(inputs["pixel_values"]), image_grid_thw=mx.array(inputs["image_grid_thw"])
+            )
+            positions = embedded.position_ids
 
-        if instructions is None:
-            instructions = language.make_cache()
-            for a in range(0, start, 512):
-                read(instructions, a, min(start, a + 512))
-        cache = copy_of(instructions)
-        read(cache, start, ids.shape[1])
-        after = int(positions.max().item()) + 1
-        at = mx.arange(after, after + question.shape[1])[None, None]
-        at = mx.broadcast_to(at, (positions.shape[0], 1, question.shape[1]))
-        likely = mx.softmax(language(question, cache=cache, position_ids=at).logits[0, -1][marks].astype(mx.float32))
-        return round(float((np.array(likely) * np.arange(1, 6)).sum()), 4)
+            def read(cache, a, b):
+                language(ids[:, a:b], inputs_embeds=embedded.inputs_embeds[:, a:b], cache=cache,
+                         position_ids=positions[..., a:b])
+                mx.eval([c.state for c in cache])
 
-    return score
+            if instructions is None:
+                instructions = language.make_cache()
+                for a in range(0, start, 512):
+                    read(instructions, a, min(start, a + 512))
+            seen = copy_of(instructions)
+            read(seen, start, ids.shape[1])
+            after = int(positions.max().item()) + 1
+            out = []
+            for question in questions:
+                at = mx.arange(after, after + question.shape[1])[None, None]
+                at = mx.broadcast_to(at, (positions.shape[0], 1, question.shape[1]))
+                logits = language(question, cache=copy_of(seen), position_ids=at).logits[0, -1][digits]
+                likely = np.array(mx.softmax(logits.astype(mx.float32)))
+                out.append(round(float((likely * np.arange(1, 6)).sum()), 4))
+            return out
+
+        return marks
+
+    return reader
 
 
 def setup() -> Path:
@@ -191,13 +224,17 @@ def setup() -> Path:
 # --- scores of a shoot -------------------------------------------------------------
 
 
-def _saved(output_dir: Path) -> Dict[str, float]:
-    """{preview file name: score}; a preview's name changes when its photo does."""
+def _saved(output_dir: Path) -> Dict[str, Dict[str, Any]]:
+    """{"scores": {preview: emotion}, "marks": {preview: checklist marks}}; a preview's name changes with its photo."""
+    empty: Dict[str, Dict[str, Any]] = {"scores": {}, "marks": {}}
     try:
         saved = json.loads((output_dir / ".internal" / SCORES_FILENAME).read_text(encoding="utf-8"))
-        return dict(saved["scores"]) if saved.get("model") == MODEL_ID else {}
+        if saved.get("model") != MODEL_ID:
+            return empty
+        marks = saved.get("marks", {}) if saved.get("checklist") == list(CHECKLIST) else {}
+        return {"scores": dict(saved["scores"]), "marks": dict(marks)}
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        return {}
+        return empty
 
 
 def _preview_index(output_dir: Path) -> Dict[str, str]:
@@ -208,49 +245,92 @@ def _preview_index(output_dir: Path) -> Dict[str, str]:
     return {fn: Path(p).name for fn, p in index.items()}
 
 
-def emotion_by_name(output_dir: Path) -> Dict[str, float]:
-    """{filename: emotion score} for the photos that were scored."""
-    saved = _saved(output_dir)
-    return {fn: saved[p] for fn, p in _preview_index(output_dir).items() if p in saved} if saved else {}
+def second_look(output_dir: Path) -> Dict[str, Dict[str, Any]]:
+    """The saved scores and marks by filename instead of preview."""
+    saved, index = _saved(output_dir), _preview_index(output_dir)
+    return {kind: {fn: values[p] for fn, p in index.items() if p in values} for kind, values in saved.items()}
 
 
-def add_emotion(scores: Mapping[str, float], emotion: Mapping[str, float]) -> Dict[str, float]:
-    """Adds the emotion score to what "Pick for me" ranks by."""
-    marks = np.array([emotion[fn] for fn in scores if fn in emotion], dtype=float)
-    if len(marks) < 2 or not marks.std():
+def _add(scores: Dict[str, float], values: Mapping[str, float]) -> Dict[str, float]:
+    """Adds what a second look found, relative to the photos that got one."""
+    found = np.array([values[fn] for fn in scores if fn in values], dtype=float)
+    if len(found) < 2 or not found.std():
+        return scores
+    return {
+        fn: float(s + WEIGHT * ((values[fn] - found.mean()) / found.std() if fn in values else UNSCORED))
+        for fn, s in scores.items()
+    }
+
+
+def add_second_look(
+    scores: Mapping[str, float], bursts: Mapping[str, str], look: Mapping[str, Mapping[str, Any]]
+) -> Dict[str, float]:
+    """What the photos are ranked by: the scores from earlier shoots plus what the second look found."""
+    emotion, marks = look["scores"], look["marks"]
+    if not any(fn in emotion for fn in scores):
         return dict(scores)
     values = np.array(list(scores.values()), dtype=float)
     if np.isnan(values).all():
         values = np.zeros(len(values))
     values = np.nan_to_num((values - np.nanmean(values)) / (np.nanstd(values) or 1.0))
-    return {
-        fn: float(v + WEIGHT * ((emotion[fn] - marks.mean()) / marks.std() if fn in emotion else UNSCORED))
-        for fn, v in zip(scores, values)
-    }
+    known = dict(zip(scores, values.tolist()))
+    # Shoots looked at before the checklist existed only have emotion scores.
+    ranked = _add(known, {fn: e for fn, e in emotion.items() if fn in marks} if marks else emotion)
+    listed = [fn for fn in scores if fn in marks]
+    if len(listed) > 1:
+        table = np.array([marks[fn] for fn in listed], dtype=float)
+        table = (table - table.mean(axis=0)) / (table.std(axis=0) + 1e-9)
+        ranked = _add(ranked, dict(zip(listed, (table @ np.array(list(CHECKLIST.values()))).tolist())))
+    return _best_frame_first(ranked, known, bursts, emotion)
 
 
-def score_photos(output_dir: Path, filenames: Sequence[str]) -> int:
-    """Scores these photos, reusing earlier scores and saving as it goes. Returns how many are new."""
+def _best_frame_first(
+    ranked: Dict[str, float], known: Mapping[str, float], bursts: Mapping[str, str], emotion: Mapping[str, float]
+) -> Dict[str, float]:
+    """Hands each burst's scores out again so its best frame by ranking and emotion together has the highest."""
+    frames = defaultdict(list)
+    for fn in ranked:
+        frames[bursts[fn]].append(fn)
+    for names in frames.values():
+        if len(names) < 2 or any(fn not in emotion for fn in names):
+            continue
+        by_frame = sorted(names, key=lambda fn: -(known[fn] / RANK_SPREAD + emotion[fn] / EMOTION_SPREAD))
+        ranked.update(zip(by_frame, sorted((ranked[fn] for fn in names), reverse=True)))
+    return ranked
+
+
+def score_photos(output_dir: Path, listed: Sequence[str], mates: Sequence[str] = ()) -> int:
+    """
+    Emotion and checklist for the listed photos, emotion alone for the other frames of
+    their bursts. Reuses earlier results and saves as it goes. Returns how many looks were new.
+    """
     internal, saved, index = output_dir / ".internal", _saved(output_dir), _preview_index(output_dir)
-    todo = [fn for fn in filenames if fn in index and index[fn] not in saved]
+    todo = [("scores", fn) for fn in [*listed, *mates] if fn in index and index[fn] not in saved["scores"]]
+    todo += [("marks", fn) for fn in listed if fn in index and index[fn] not in saved["marks"]]
     if not todo:
         return 0
     logger.info(f"Emotion score: 0/{len(todo)} photos")
-    scorer, new = load_scorer(), 0
+    reader, new = load_reader(), 0
+    emotion_of = reader("portraitaes_emotion.txt", [EMOTION_KEY])
+    marks_of = reader("checklist.txt", list(CHECKLIST))
     start = last_note = time.perf_counter()
 
     def save():
         path = internal / SCORES_FILENAME
         part = path.with_suffix(".tmp")
-        part.write_text(json.dumps({"model": MODEL_ID, "scores": saved}), encoding="utf-8")
+        part.write_text(json.dumps({"model": MODEL_ID, "checklist": list(CHECKLIST), **saved}), encoding="utf-8")
         part.replace(path)
 
-    for done, fn in enumerate(todo, 1):
+    for done, (kind, fn) in enumerate(todo, 1):
         try:
-            meta = json.loads((internal / "metadata" / f"{fn}.json").read_text(encoding="utf-8"))
-            value = scorer(_people(internal / "previews" / index[fn], meta))
-            if math.isfinite(value):
-                saved[index[fn]] = value
+            preview = internal / "previews" / index[fn]
+            if kind == "scores":
+                meta = json.loads((internal / "metadata" / f"{fn}.json").read_text(encoding="utf-8"))
+                values = emotion_of(_people(preview, meta))
+            else:
+                values = marks_of(_whole(preview))
+            if all(math.isfinite(v) for v in values):
+                saved[kind][index[fn]] = values[0] if kind == "scores" else values
                 new += 1
         except (OSError, ValueError) as e:
             logger.warning(f"Emotion score: could not read {fn}: {e}")
@@ -267,20 +347,22 @@ def score_photos(output_dir: Path, filenames: Sequence[str]) -> int:
 
 
 def score_shoot(output_dir: Path) -> int:
-    """Scores the most promising photos of an analysed shoot; a failure never stops the analysis."""
+    """Looks again at the most promising photos of an analysed shoot; a failure never stops the analysis."""
     if not is_enabled():
         return 0
     try:
         from culler.dashboard import cull_api, feedback_server
 
         feedback_server.open_shoot(output_dir)
-        names = [f["filename"] for f in cull_api._pool_frames("all")]
+        burst = {f["filename"]: f["burst"] for f in cull_api._pool_frames("all")}
         known = feedback_server.scores_from_earlier_shoots(output_dir)
-        new = score_photos(output_dir, shortlist({fn: known.get(fn, np.nan) for fn in names}))
+        listed = shortlist({fn: known.get(fn, np.nan) for fn in burst})
+        theirs = {burst[fn] for fn in listed}
+        new = score_photos(output_dir, listed, [fn for fn in burst if burst[fn] in theirs and fn not in set(listed)])
     except Exception as e:
         logger.warning(f"Emotion score skipped, the rest of the analysis is unaffected: {e}")
         return 0
-    logger.info(f"Emotion score: {new} photos scored.")
+    logger.info(f"Emotion score: {new} looks at photos added.")
     return new
 
 
@@ -301,7 +383,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit(f"No analysed shoot in {output_dir}. Run main.py on it first.")
     if not is_enabled():
         raise SystemExit(f"The model is missing or switched off (emotion.enabled in config.yml): {INSTALL_HINT}")
-    print(f"Added an emotion score to {score_shoot(output_dir)} photos.")
+    print(f"Looked again at the best photos ({score_shoot(output_dir)} new looks).")
     return 0
 
 

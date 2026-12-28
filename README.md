@@ -42,7 +42,7 @@ pip install -r requirements-emotion.txt
 python -m culler.ai.emotion --setup
 ```
 
-It reads the most promising fifth of a shoot (at least 100 photos) at the end of the analysis. That took about a second per photo on an M5, so 100 photos add about a minute and a half.
+It looks again at the most promising fifth of a shoot (at least 100 photos) at the end of the analysis: how well people carry an expression, and a short culling checklist, such as whether the main face is sharp and how the worst-looking person in a group looks. On an M5, 100 photos take about four minutes.
 
 ## A walk through one shoot
 
@@ -120,9 +120,19 @@ A miss is often a near-twin of a keeper. On one of those shoots, the newest, 9 o
 
 The optional expression model improves this. In a second test on the same seven shoots, where the tool had one shoot less to learn from, 56 of 140 picks were keepers with it and 44 without. Four shoots got better, two stayed the same, and one, a set of portraits of one person, lost a keeper.
 
+The fairest test so far is four newer shoots the tool had never learned from, sorted by the same photographer into keeps and rejects. It picked as many photos as the photographer had kept, 101 in all:
+
+| | Keeps | Rejects |
+| :--- | :---: | :---: |
+| Picking at random | about 25 | about 15 |
+| Without the expression model | 46 | 12 |
+| With the expression model and its checklist | 50 | 9 |
+
+The gains are small and uneven: 27 of 42 on an indoor event, but 1 of 8 on a small festival shoot.
+
 What we know about its limits:
 
-- Choosing between near-identical frames is its weakest skill, and the expression model alone doesn't fix that.
+- Choosing between near-identical frames is its weakest skill. With the expression model it compares every frame of the most promising bursts, which chose the kept frame in 11 of 12 bursts on newer shoots against 7 without. That is too few to be sure.
 - Swapping single picks teaches it little: in the same test that gave 35 to 40 of 140, depending on the method. Whole culled shoots are what help.
 - It has learned from one photographer so far. Your results may differ, and [reports](#contributing) are the most useful thing you can send.
 - Nobody has timed it against another way of culling yet. The start screen has a "Compare with your usual way" option for that.

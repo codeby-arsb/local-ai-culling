@@ -24,13 +24,38 @@ def test_people_box_follows_the_main_people_and_stays_inside():
     assert (x1, y1, x2, y2) == (0, 0, 300, 250)
 
 
+ALONE = {"a": "1", "b": "2", "c": "3", "d": "4"}  # every photo its own burst
+
+
+def _look(scores=None, marks=None):
+    return {"scores": scores or {}, "marks": marks or {}}
+
+
 def test_emotion_moves_photos_up_and_unscored_ones_down():
     base = {"a": 1.0, "b": 1.0, "c": 1.0, "d": -3.0}
-    out = emotion.add_emotion(base, {"a": 4.0, "b": 2.0})
+    out = emotion.add_second_look(base, ALONE, _look({"a": 4.0, "b": 2.0}))
     assert out["a"] > out["c"] > out["b"] > out["d"]
-    assert emotion.add_emotion(base, {}) == base
-    unknown = emotion.add_emotion({"a": np.nan, "b": np.nan}, {"a": 4.0, "b": 2.0})
+    assert emotion.add_second_look(base, ALONE, _look()) == base
+    unknown = emotion.add_second_look({"a": np.nan, "b": np.nan}, ALONE, _look({"a": 4.0, "b": 2.0}))
     assert unknown["a"] > unknown["b"]
+
+
+def test_a_bad_face_in_the_group_costs_places():
+    fine = [4.0] * len(emotion.CHECKLIST)
+    worse = list(fine)
+    worse[list(emotion.CHECKLIST).index("weakest_face")] = 1.0
+    out = emotion.add_second_look(
+        {"a": 1.0, "b": 1.0, "c": 0.9}, ALONE, _look({"a": 3.0, "b": 3.0, "c": 3.0}, {"a": worse, "b": fine}))
+    assert out["b"] > out["a"] and out["b"] > out["c"]
+
+
+def test_best_frame_of_a_burst_takes_its_highest_score():
+    bursts = {"a": "1", "b": "1", "c": "2", "d": "2"}
+    ranked = {"a": 3.0, "b": 2.0, "c": 1.0, "d": 0.0}
+    known = {"a": 0.1, "b": 0.0, "c": 0.0, "d": 0.0}
+    out = emotion._best_frame_first(dict(ranked), known, bursts, {"a": 2.0, "b": 4.0, "c": 1.0})
+    assert (out["a"], out["b"]) == (2.0, 3.0)
+    assert (out["c"], out["d"]) == (1.0, 0.0)  # d was not looked at, so nothing to compare
 
 
 @pytest.mark.parametrize("setting,ready,expected", [("auto", True, True), ("auto", False, False), (False, True, False)])
@@ -55,13 +80,24 @@ def test_scores_change_the_picks_are_reused_and_survive_a_crash(shoot, monkeypat
     (out / ".internal" / "preview_index.json").write_text(json.dumps(index))
     calls = []
 
-    def scorer(image):
-        calls.append(image.size)
-        return 1.0 + len(calls) % 4
+    def reader(prompt_file, keys):
+        assert (emotion.PROMPTS / prompt_file).is_file()
 
-    monkeypatch.setattr(emotion, "load_scorer", lambda: scorer)
-    assert emotion.score_shoot(out) == len(pool) == len(calls)
-    assert set(emotion.emotion_by_name(out)) == pool
+        def marks(image):
+            calls.append(len(keys))
+            return [1.0 + len(calls) % 4] * len(keys)
+        return marks
+
+    monkeypatch.setattr(emotion, "load_reader", lambda: reader)
+    # Only two photos are worth the full look; their burst-mates get the emotion score alone.
+    listed = sorted(pool)[:2]
+    monkeypatch.setattr(emotion, "shortlist", lambda scores: listed)
+    burst = {f["filename"]: f["burst"] for f in _pool()}
+    near = {fn for fn in pool if burst[fn] in {burst[x] for x in listed}}
+    assert emotion.score_shoot(out) == len(near) + 2 == len(calls)
+    assert calls.count(len(emotion.CHECKLIST)) == 2
+    look = emotion.second_look(out)
+    assert set(look["scores"]) == near and set(look["marks"]) == set(listed)
     assert emotion.score_shoot(out) == 0
 
     best = sorted(pool)[0]
@@ -73,12 +109,12 @@ def test_scores_change_the_picks_are_reused_and_survive_a_crash(shoot, monkeypat
     assert [f["filename"] for g in body["set"]["groups"] for f in g["frames"] if f["suggested"]] == [best]
 
     path.write_text("not json")
-    assert emotion.emotion_by_name(out) == {}
+    assert emotion.second_look(out) == {"scores": {}, "marks": {}}
 
     def broken():
         raise RuntimeError("out of memory")
 
-    monkeypatch.setattr(emotion, "load_scorer", broken)
+    monkeypatch.setattr(emotion, "load_reader", broken)
     assert emotion.score_shoot(out) == 0
 
 

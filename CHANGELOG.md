@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Culling checklist**: the optional expression model also marks each promising photo for a sharp main face, a clear subject, something happening, the worst-looking face, pose, light and framing, weighted by what the photographer kept. On four new shoots keeps rose from 47 to 50 of 101 picks and photos they had rejected fell from 12 to 9.
+- **Best frame of a burst**: every frame of the most promising bursts now gets an emotion score, and the best one by that and the usual score is picked (11 of 12 kept frames on the new shoots, 7 before).
+- `scripts/keeps_to_csv.py` also lists a folder of rejects.
 - **Good and not good first**: a shoot now opens with every photo split in two, a third of them good, instead of asking for a number. Drag photos to correct it, then ask for the best 10, 20 or any number; the photos follow as the number changes. Sorting again keeps your corrections, and dragging a photo teaches only about that photo.
 - The shoot list shows a photo of each shoot, and the set page links back to it.
 - The Keys button shows the keys without leaving the photos, and after "Use these photos" copying comes first.
