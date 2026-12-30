@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- **Check these**: photos marked blurry that have a face in them come first among the not good ones, so a good one is easy to spot and drag up. Which photos are set aside has not changed.
 - **Culling checklist**: the optional expression model also marks each promising photo for a sharp main face, a clear subject, something happening, the worst-looking face, pose, light and framing, weighted by what the photographer kept. On four new shoots keeps rose from 47 to 50 of 101 picks and photos they had rejected fell from 12 to 9.
 - **Best frame of a burst**: every frame of the most promising bursts now gets an emotion score, and the best one by that and the usual score is picked (11 of 12 kept frames on the new shoots, 7 before).
 - `scripts/keeps_to_csv.py` also lists a folder of rejects.

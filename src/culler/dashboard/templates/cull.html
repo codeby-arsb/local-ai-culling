@@ -75,6 +75,8 @@
   #how-many { position: sticky; bottom: 0; z-index: 3; margin: auto -20px 0; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   #how-many .space { flex: 1; }
   #unused { margin-bottom: 24px; }
+  #set h3 { margin: 0 0 10px; font-size: 14px; font-weight: 400; }
+  #doubtful { margin-bottom: 22px; }
   .step { min-width: 40px; font-size: 18px; line-height: 1.2; padding: 7px 0; }
   .tile .why { right: auto; left: 6px; }
   .crumbs { margin: 0 0 12px; display: flex; gap: 8px; overflow-wrap: anywhere; }
@@ -92,7 +94,7 @@
   #set .tile { cursor: grab; }
   #set .tile.moving { opacity: .35; }
   #set .tile.moved { outline: 3px solid var(--keep); outline-offset: -3px; }
-  #unused .tile.moved { outline-color: var(--warn); }
+  #unused .tile.moved, #doubtful .tile.moved { outline-color: var(--warn); }
   #set-status { position: sticky; top: -18px; z-index: 3; min-height: 34px; margin: -8px 0 8px; padding: 6px 0; background: var(--bg); color: var(--text); }
   #set-status button { padding: 2px 10px; margin-left: 8px; }
   /* Shown only while a photo is dragged, so the other half is never a long scroll away. */
@@ -271,6 +273,8 @@
   <h2 id="chosen-title"></h2>
   <div class="wall" id="chosen"></div>
   <h2 id="unused-title"></h2>
+  <h3 id="doubtful-title" hidden></h3>
+  <div class="wall" id="doubtful" hidden></div>
   <div class="wall unused" id="unused"></div>
   <form id="how-many" hidden>
     <label for="number">How many do you need?</label>
@@ -763,7 +767,7 @@ $('how-many').onsubmit = async (e) => {
 };
 const tiles = new Map();  // filename: its tile, moved rather than made again so photos never flicker
 function drawSet() {
-  drawNumber();
+  drawNumber(); $('doubtful-title').hidden = $('doubtful').hidden = true;
   if (theSet.sorted) { drawSorted(); return; }
   $('check').hidden = $('set-done').hidden = false; $('chosen-title').textContent = '';
   const n = setSize(), left = moments.filter(m => !m.reviewed).length, unused = setFrames().length - n;
@@ -799,7 +803,11 @@ function drawSorted() {
   $('set-title').textContent = shoot;
   $('set-sub').textContent = 'This is what the tool thinks. Drag any photo it got wrong, up or down. Click one to see it large.';
   $('chosen-title').textContent = `Good (${good})`; $('unused-title').textContent = `Not good (${bad})`;
-  $('chosen').replaceChildren(...tilesOf(f => f.decision === 'KEEP')); $('unused').replaceChildren(...tilesOf(f => f.decision !== 'KEEP'));
+  $('chosen').replaceChildren(...tilesOf(f => f.decision === 'KEEP')); $('unused').replaceChildren(...tilesOf(f => f.decision !== 'KEEP' && !f.doubtful));
+  const doubtful = tilesOf(f => f.decision !== 'KEEP' && f.doubtful);
+  $('doubtful-title').hidden = $('doubtful').hidden = !doubtful.length;
+  $('doubtful-title').textContent = `Check these (${doubtful.length}): marked blurry, but there is a face in them. Drag any good one up.`;
+  $('doubtful').replaceChildren(...doubtful);
 }
 function setTile(g, f) {
   const b = document.createElement('div');  // Firefox cannot drag a <button>

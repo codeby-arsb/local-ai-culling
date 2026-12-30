@@ -216,7 +216,9 @@ def _set_payload() -> Dict[str, Any]:
                     "reviewed": bool(g["reviewed"]),
                     "frames": [
                         {**by_name[n], "decision": mo.KEEP if n in g["chosen"] else mo.REJECT,
-                         "suggested": n in g["suggested"], "why": why.get(n)}
+                         "suggested": n in g["suggested"], "why": why.get(n),
+                         # Of the photos set aside, these are the likeliest to be good after all.
+                         "doubtful": why.get(n) == "blurry" and bool(by_name[n]["faces"])}
                         for n in g["frames"]
                     ],
                 }
