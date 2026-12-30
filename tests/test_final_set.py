@@ -1,5 +1,6 @@
 """'Suggest my set': the suggestion, the look-alike groups and saving the choices."""
 
+import csv
 import json
 
 import numpy as np
@@ -194,6 +195,28 @@ def test_every_photo_is_good_or_not_good(one_blurry):
     _move(client, data, "IMG 10.jpg", good=True)
     data = client.get("/api/cull/set").json()["set"]
     assert "IMG 10.jpg" in _good(data) and data["ranked"][0] == "IMG 10.jpg"
+
+
+def test_blurry_photos_with_a_face_are_to_be_checked(one_blurry):
+    out, client = one_blurry
+    export, meta = out / "final_export.csv", out / ".internal" / "metadata" / "IMG 10.jpg.json"
+
+    def doubtful(reason, faces):
+        with open(export, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        for row in rows:
+            row["Reasons"] = reason if row["Filename"] == "IMG 10.jpg" else ""
+        meta.write_text(json.dumps({**json.loads(meta.read_text(encoding="utf-8")), "faces": faces}), encoding="utf-8")
+        with open(export, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        return [f["filename"] for g in _sort(client)["groups"] for f in g["frames"] if f["doubtful"]]
+
+    face = [{"coords": [600, 100, 700, 200], "area_pct": 2}]
+    assert doubtful("Much softer than neighbouring shots", face) == ["IMG 10.jpg"]
+    assert doubtful("Much softer than neighbouring shots", []) == []
+    assert doubtful("Eyes closed", face) == []
 
 
 def test_corrections_survive_sorting_again(shoot):  # noqa: F811

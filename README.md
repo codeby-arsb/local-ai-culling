@@ -58,7 +58,7 @@ JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from a
 
 ![Photos split into good ones above and not good ones below](docs/screenshots/good_and_not_good.jpg)
 
-The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright.
+The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright. Blurry ones with a face in them come first, under **Check these**, because that is where good photos are most often set aside by mistake.
 
 Click a photo to see it large next to the others of the same scene, with faces enlarged, and choose the better frame:
 
