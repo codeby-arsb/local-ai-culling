@@ -933,11 +933,11 @@ async function handOver(button, result, url, busy, describe) {
   for (const b of [$('copy'), $('rate')]) b.disabled = false;
 }
 $('copy').onclick = () => handOver($('copy'), $('copy-result'), '/api/cull/copy-keepers', 'Copying…', d => [
-  `Copied ${count(d.copied, 'photo')} to ${d.folder}.`,
-  d.already_there && `${count(d.already_there, 'photo')} already there, left as they were.`,
+  `Copied ${count(d.copied, 'file')} to ${d.folder}.`,
+  d.already_there && `${count(d.already_there, 'file')} already there, left as they were.`,
   d.unrated && `${count(d.unrated, 'copy', 'copies')} could not be given stars.`,
   d.missing && `${count(d.missing, 'original')} not found. Is the drive connected?`,
-  d.no_longer_keepers && `${count(d.no_longer_keepers, 'photo')} in that folder ${d.no_longer_keepers === 1 ? 'is' : 'are'} no longer a keeper; delete by hand if you like.`,
+  d.no_longer_keepers && `${count(d.no_longer_keepers, 'file')} in that folder ${d.no_longer_keepers === 1 ? 'is' : 'are'} no longer a keeper; delete by hand if you like.`,
 ]);
 $('show-folder').onclick = async () => {
   const r = await post('/api/cull/show-folder', handOverChoice()).catch(() => null);
