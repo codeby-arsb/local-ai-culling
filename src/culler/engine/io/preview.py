@@ -123,7 +123,15 @@ def generate_preview(record: ImageRecord, cache_dir: Path) -> ImageRecord:
     try:
         if ext in RAW_EXTENSIONS:
             try:
-                image = open_raw_embedded_image(original_path)
+                try:
+                    image = open_raw_embedded_image(original_path)
+                except Exception:
+                    if not record.jpeg_path:
+                        raise
+                    image = None
+                if image is None and record.jpeg_path:
+                    with Image.open(record.jpeg_path) as img:
+                        image = ImageOps.exif_transpose(img).convert("RGB")
                 if image is None:
                     logger.warning(
                         f"No usable embedded preview in {record.filename}, performing basic decoding (slow)."

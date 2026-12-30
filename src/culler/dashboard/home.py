@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from culler.engine.config import AppConfig
-from culler.engine.io.ingestion import SUPPORTED_EXTENSIONS
+from culler.engine.io.ingestion import SUPPORTED_EXTENSIONS, pair_names
 from culler.engine.io.preview import thumbnail_path_for
 
 logger = logging.getLogger(__name__)
@@ -121,10 +121,12 @@ def _output_for(source: Path) -> Path:
 
 
 def count_photos(folder: Path) -> int:
-    return sum(
-        1 for _, _, files in os.walk(folder) for f in files
-        if not f.startswith(".") and Path(f).suffix.lower() in SUPPORTED_EXTENSIONS
-    )
+    """Photos in a folder, a RAW and its JPEG as one (by name only, without reading the files)."""
+    total = 0
+    for _, _, files in os.walk(folder):
+        photos = [f for f in files if not f.startswith(".") and Path(f).suffix.lower() in SUPPORTED_EXTENSIONS]
+        total += len(photos) - len(pair_names(photos))
+    return total
 
 
 def _check_folder(text: str):

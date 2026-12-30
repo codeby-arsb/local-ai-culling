@@ -22,6 +22,7 @@ from culler.cull import final_set as fin
 from culler.cull import moments as mo
 from culler.cull.ratings import copy_keepers, rate_originals
 from culler.dashboard.home import Folder, folder_id, shoot_name
+from culler.engine.models import twin_name
 from culler.taste.library import match_keeps
 
 logger = logging.getLogger(__name__)
@@ -124,9 +125,11 @@ def decide(body: Decision):
 
 @router.get("/api/cull/full/{filename}")
 def full_size(filename: str):
-    """Full-size picture for zooming: the photo itself, or the JPEG stored inside a RAW file."""
+    """Full-size picture for zooming: the photo itself, or a RAW file's JPEG (beside it, else inside it)."""
     row = mo.known_photos(_output_dir()).get(filename)
     source = Path(row["Source Path"]) if row and row.get("Source Path") else None
+    if row and row.get("JPEG Path") and Path(row["JPEG Path"]).is_file():
+        source = Path(row["JPEG Path"])  # some RAW files only hold a small preview
     if source is None or not source.is_file():
         return _server().serve_image(filename, mode="preview")
     if source.suffix.lower() in {".jpg", ".jpeg", ".png"}:
@@ -450,6 +453,11 @@ def copy(body: Finish):
     keepers, _ = _keepers_and_others(body.which)
     if not keepers:
         return _error("No keepers yet.", 400)
+    photos = mo.known_photos(_output_dir())
+    for fn in list(keepers):
+        jpeg = photos[fn].get("JPEG Path")
+        if jpeg:
+            keepers[twin_name(fn, jpeg)] = Path(jpeg)
     folder = _output_dir() / FOLDERS[body.which]
     try:
         return {**copy_keepers(keepers, folder, body.stars), "folder": str(folder.resolve())}

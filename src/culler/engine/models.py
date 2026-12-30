@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
@@ -22,9 +23,15 @@ class ExifData(BaseModel):
     capture_time: Optional[datetime] = None
 
 
+def twin_name(filename: str, jpeg_path: str) -> str:
+    """What the JPEG of a RAW+JPEG pair is called wherever its RAW is called filename."""
+    return Path(filename).stem + Path(jpeg_path).suffix
+
+
 class ImageRecord(BaseModel):
     # --- File Information ---
     original_path: str
+    jpeg_path: Optional[str] = None  # the camera's JPEG of the same shot, when this is a RAW
     preview_path: Optional[str] = None
     filename: str
     file_extension: str

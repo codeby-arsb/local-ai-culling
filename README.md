@@ -52,7 +52,7 @@ The screenshots show a real shoot of 1,379 RAW photos, taken over two days.
 
 ![The home page with a button to choose a folder and a list of earlier shoots](docs/screenshots/home.jpg)
 
-JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from an external drive. You can watch the progress, stop it, or close the page and come back. Earlier shoots stay in the list.
+JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from an external drive. A RAW file and its JPEG in the same folder count as one photo. You can watch the progress, stop it, or close the page and come back. Earlier shoots stay in the list.
 
 ### 2. See what the tool thinks
 

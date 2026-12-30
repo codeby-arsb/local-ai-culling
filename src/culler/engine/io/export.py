@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List
 
 from culler.engine.config import AppConfig
-from culler.engine.models import ImageRecord
+from culler.engine.models import ImageRecord, twin_name
 
 logger = logging.getLogger(__name__)
 
@@ -87,12 +87,16 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
             if prefix_rank and cls != "REJECT":
                 target_filename = f"{rank:04d}_{r.filename}"
 
-            target_path = dirs[cls] / target_filename
+            links = [(r.original_path, dirs[cls] / target_filename)]
+            if r.jpeg_path:
+                links.append((r.jpeg_path, dirs[cls] / twin_name(target_filename, r.jpeg_path)))
 
             if mode == "hardlink":
-                if not links_skipped_reason:
+                for source, target_path in links:
+                    if links_skipped_reason:
+                        break
                     try:
-                        os.link(r.original_path, target_path)
+                        os.link(source, target_path)
                     except OSError as e:
                         if e.errno in _NO_HARDLINK_ERRNOS:
                             links_skipped_reason = (
@@ -100,7 +104,7 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
                             )
                         else:
                             logger.error(
-                                f"Failed to create hardlink for {r.original_path}: {e}"
+                                f"Failed to create hardlink for {source}: {e}"
                             )
             else:
                 logger.warning(
@@ -119,6 +123,7 @@ def run_final_export(records: List[ImageRecord], output_dir: Path):
                     "Duplicate Group": r.duplicate_group_id or "",
                     "Burst Size": r.burst_size if r.burst_size is not None else "",
                     "Source Path": r.original_path,
+                    "JPEG Path": r.jpeg_path or "",
                 }
             )
 
