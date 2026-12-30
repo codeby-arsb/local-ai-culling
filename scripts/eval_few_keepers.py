@@ -83,8 +83,11 @@ def replay(photos: pd.DataFrame, vectors: np.ndarray, shoot_id: str):
             if checking & set(g["frames"]):
                 g.update(chosen=[n for n in g["frames"] if n in kept], reviewed=True)
         row.update({k: fin.best_checked(state)[k] for k in ("liked", "few")})
-    sixth = set(order[:round(len(names) * fin.FEW_SHARE)])
-    return {**row, "keeps in sixth": len(sixth & kept), "rejects in sixth": len(sixth & rejected)}
+    checked = len(set(fin.chosen_names(state)) & kept)
+    fin.shrink_if_few(state)
+    now = set(fin.chosen_names(state))
+    return {**row, "good after": len(now), "keeps before cut": checked, "keeps after cut": len(now & kept),
+            "rejects after cut": len(now & rejected)}
 
 
 def main(argv=None) -> int:
