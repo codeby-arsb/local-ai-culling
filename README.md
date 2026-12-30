@@ -68,7 +68,7 @@ Press `M` there to see similar photos from the whole shoot and add any of them w
 
 ![More like this: a group photo above a grid of similar ones to add](docs/screenshots/more_like_this.jpg)
 
-**Check the best 20** shows the tool's 20 best scenes one by one. If you like 7 or fewer, it tells you the shoot has few keepers and calls about a sixth of it good instead of a third. **Check 20 more** carries on down the list. Shoots under about 60 photos don't get this button.
+**Check the best 20** shows the tool's 20 best scenes one by one. If you like 7 or fewer, it tells you the shoot has few keepers and calls only the best sixth of the photos you haven't checked yet good. **Check 20 more** carries on down the list. Shoots under about 60 photos don't get this button.
 
 ### 3. Say how many you need
 

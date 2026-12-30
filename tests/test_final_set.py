@@ -316,8 +316,8 @@ def test_few_liked_among_the_best_scenes_means_few_keepers(liked, few):
     assert best_checked(state) == {"of": 20, "left": 20, "liked": 0, "few": False}
     assert _check(state, liked) == [f"p{i}" for i in range(20)]
     assert best_checked(state) == {"of": 20, "left": 0, "liked": liked, "few": few}
-    # A sixth instead of a third, without the ones turned down.
-    assert len(chosen_names(state)) == (30 if few else 60) - (20 - liked)
+    # What was liked and a sixth of the other 160 photos, instead of the best third.
+    assert len(chosen_names(state)) == liked + (27 if few else 40)
 
 
 def test_an_unfinished_check_or_a_small_shoot_changes_nothing():
@@ -331,12 +331,23 @@ def test_an_unfinished_check_or_a_small_shoot_changes_nothing():
 
 
 def test_checking_more_goes_down_the_list_and_keeps_what_was_liked():
-    state = _sorted_state()
+    state, liked = _sorted_state(), {"p0", "p1", "p2"}
     _check(state, 3)
-    assert set(chosen_names(state)) == {"p0", "p1", "p2"}
-    assert _check(state, 2) == [f"p{i}" for i in range(20, 40)]  # had been taken out of the good ones
-    assert _check(state, 1) == [f"p{i}" for i in range(40, 60)]  # had never been good
-    assert set(chosen_names(state)) == {"p0", "p1", "p2", "p20", "p21", "p40"}
+    # Unchecked photos stay among the good ones, also in a small shoot.
+    assert set(chosen_names(state)) == liked | {f"p{i}" for i in range(20, 37)}
+    assert _check(state, 2) == [f"p{i}" for i in range(20, 40)]  # some had been taken out of the good ones
+    liked |= {"p20", "p21"}
+    assert set(chosen_names(state)) == liked | {f"p{i}" for i in range(40, 53)}
+    assert _check(state, 1) == [f"p{i}" for i in range(40, 60)]  # some had never been good
+    assert set(chosen_names(state)) == liked | {"p40"} | {f"p{i}" for i in range(60, 70)}
+
+
+def test_scenes_are_counted_not_photos():
+    order = [f"p{i}" for i in range(24)]  # 8 scenes of 3
+    state = {"order": order, "groups": [
+        {"frames": order[i::8], "suggested": [order[i]], "chosen": [order[i]], "reviewed": False} for i in range(8)]}
+    assert best_checked(state) is None
+    assert next_to_check(state) == order[:8]
 
 
 def test_a_smaller_good_pile_keeps_changes_made_by_hand():
@@ -345,7 +356,8 @@ def test_a_smaller_good_pile_keeps_changes_made_by_hand():
     group["p30"]["reviewed"] = True  # looked at and liked
     group["p99"].update(chosen=["p99"], reviewed=True)  # dragged up
     _check(state, 1)
-    assert set(chosen_names(state)) == {"p0", "p30", "p99"}
+    # Of the 98 photos neither checked nor changed, the best 16 are good.
+    assert set(chosen_names(state)) == {"p0", "p30", "p99"} | {f"p{i}" for i in range(20, 37)}
 
 
 def test_check_the_best_on_the_page(shoot, monkeypatch):  # noqa: F811
