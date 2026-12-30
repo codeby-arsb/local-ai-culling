@@ -7,17 +7,7 @@ import numpy as np
 import pytest
 
 import culler.dashboard.feedback_server as fs
-from culler.cull import final_set
-from culler.cull.final_set import (
-    MAX_LOOKALIKES,
-    best_checked,
-    chosen_names,
-    group_lookalikes,
-    in_order,
-    next_to_check,
-    shrink_if_few,
-    suggest,
-)
+from culler.cull.final_set import MAX_LOOKALIKES, group_lookalikes, in_order, suggest
 from tests.test_cull import shoot  # noqa: F401  (fixture)
 
 NAMES = [f"p{i}" for i in range(6)]
@@ -289,95 +279,3 @@ def test_a_finished_set_from_before_stays_the_photos_to_use(shoot):  # noqa: F81
         client.post("/api/cull/set/choose", json={"frames": names, "chosen": [n for n in names if n in used]})
     data = _sort(client)
     assert set(data["ranked"][:data["top"]["n"]]) == used
-
-
-def _sorted_state(photos=120):
-    """Every photo is its own scene; the best third is good."""
-    order = [f"p{i}" for i in range(photos)]
-    good = set(order[:round(photos / 3)])
-    return {"order": order, "groups": [
-        {"frames": [n], "suggested": [n] * (n in good), "chosen": [n] * (n in good), "reviewed": n not in good}
-        for n in sorted(order)
-    ]}
-
-
-def _check(state, liked):
-    """Looks at the next scenes and likes the first few."""
-    names = next_to_check(state)
-    for i, name in enumerate(names):
-        next(g for g in state["groups"] if name in g["frames"]).update(chosen=[name] * (i < liked), reviewed=True)
-    shrink_if_few(state)
-    return names
-
-
-@pytest.mark.parametrize("liked, few", [(0, True), (7, True), (8, False)])
-def test_few_liked_among_the_best_scenes_means_few_keepers(liked, few):
-    state = _sorted_state(180)
-    assert best_checked(state) == {"of": 20, "left": 20, "liked": 0, "few": False}
-    assert _check(state, liked) == [f"p{i}" for i in range(20)]
-    assert best_checked(state) == {"of": 20, "left": 0, "liked": liked, "few": few}
-    # What was liked and a sixth of the other 160 photos, instead of the best third.
-    assert len(chosen_names(state)) == liked + (27 if few else 40)
-
-
-def test_an_unfinished_check_or_a_small_shoot_changes_nothing():
-    state = _sorted_state()
-    for name in next_to_check(state)[:19]:
-        next(g for g in state["groups"] if name in g["frames"]).update(chosen=[], reviewed=True)
-    shrink_if_few(state)
-    assert best_checked(state)["left"] == 1 and len(chosen_names(state)) == 21
-    assert next_to_check(state) == ["p19"]
-    assert best_checked(_sorted_state(57)) is None and best_checked({"groups": []}) is None
-
-
-def test_checking_more_goes_down_the_list_and_keeps_what_was_liked():
-    state, liked = _sorted_state(), {"p0", "p1", "p2"}
-    _check(state, 3)
-    # Unchecked photos stay among the good ones, also in a small shoot.
-    assert set(chosen_names(state)) == liked | {f"p{i}" for i in range(20, 37)}
-    assert _check(state, 2) == [f"p{i}" for i in range(20, 40)]  # some had been taken out of the good ones
-    liked |= {"p20", "p21"}
-    assert set(chosen_names(state)) == liked | {f"p{i}" for i in range(40, 53)}
-    assert _check(state, 1) == [f"p{i}" for i in range(40, 60)]  # some had never been good
-    assert set(chosen_names(state)) == liked | {"p40"} | {f"p{i}" for i in range(60, 70)}
-
-
-def test_scenes_are_counted_not_photos():
-    order = [f"p{i}" for i in range(24)]  # 8 scenes of 3
-    state = {"order": order, "groups": [
-        {"frames": order[i::8], "suggested": [order[i]], "chosen": [order[i]], "reviewed": False} for i in range(8)]}
-    assert best_checked(state) is None
-    assert next_to_check(state) == order[:8]
-
-
-def test_a_smaller_good_pile_keeps_changes_made_by_hand():
-    state = _sorted_state()
-    group = {g["frames"][0]: g for g in state["groups"]}
-    group["p30"]["reviewed"] = True  # looked at and liked
-    group["p99"].update(chosen=["p99"], reviewed=True)  # dragged up
-    _check(state, 1)
-    # Of the 98 photos neither checked nor changed, the best 16 are good.
-    assert set(chosen_names(state)) == {"p0", "p30", "p99"} | {f"p{i}" for i in range(20, 37)}
-
-
-def test_check_the_best_on_the_page(shoot, monkeypatch):  # noqa: F811
-    _, _, client = shoot
-    assert client.post("/api/cull/set/check").status_code == client.post("/api/cull/set/checked").status_code == 409
-    monkeypatch.setattr(final_set, "BEST", 2)
-    monkeypatch.setattr(final_set, "FEW", 0)
-    monkeypatch.setattr(final_set, "GOOD_SHARE", 3 / 4)
-    first = _sort(client)
-    assert first["best"]["left"] == 2 and len(_good(first)) == 3
-    data = client.post("/api/cull/set/check").json()
-    assert len(data["check"]) == 2
-    for name in data["check"]:
-        _move(client, data["set"], name, good=False)
-        data["set"] = client.get("/api/cull/set").json()["set"]
-    done = client.post("/api/cull/set/checked").json()["set"]
-    assert done["best"]["few"] and not _good(done)
-    # Sorting again keeps the answer and the smaller pile; asking for more never repeats a scene.
-    again = _sort(client)
-    assert again["best"]["few"] and not _good(again)
-    more = client.post("/api/cull/set/check").json()
-    assert more["check"] and not set(more["check"]) & set(data["check"])
-    assert _good(more["set"]) == set(more["check"])

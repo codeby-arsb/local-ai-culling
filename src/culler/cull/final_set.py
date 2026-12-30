@@ -29,13 +29,6 @@ SIMILARITY_WEIGHT = 4.0
 # The share of a shoot called good. On seven shoots with known keepers (7 to 35% of each
 # shoot), the best third held half of the keepers and 7 in 10 of the moments with one.
 GOOD_SHARE = 1 / 3
-# No score can tell a weak shoot, because each compares a photo with the rest of its own shoot.
-# What the photographer says about the best scenes can: on ten finished shoots the three with
-# the fewest keepers (7% of the photos) had one in 3 to 7 of the best 20 scenes, the others in 9 to 15.
-# shortcut: both numbers below are guesses from those same shoots, check them on new ones.
-BEST = 20
-FEW = 7
-FEW_SHARE = 1 / 6  # the share of the photos not checked yet that is called good in a shoot with few keepers
 
 
 def _similarities(vectors: np.ndarray) -> np.ndarray:
@@ -200,69 +193,6 @@ def top_names(state: Optional[Dict[str, Any]]) -> List[str]:
         return chosen_names(state)
     good, drop = ranked_good(state), set(state["top"]["drop"])
     return [n for n in good if n not in drop][:state["top"]["n"]]
-
-
-def _has_pick(group: Dict[str, Any]) -> bool:
-    return bool(group["suggested"] or group["chosen"])
-
-
-def _scenes(state: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
-    """(its best photo, the group) for every group, best first."""
-    group_of = {n: i for i, g in enumerate(state["groups"]) for n in g["frames"]}
-    best: Dict[int, str] = {}
-    for n in state.get("order", []):
-        if n in group_of:
-            best.setdefault(group_of[n], n)
-    return [(n, state["groups"][i]) for i, n in best.items()]
-
-
-def _best_scenes(state: Dict[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
-    """The best scenes; empty when the shoot is too small to ask about them."""
-    best = _scenes(state)[:BEST]
-    return best if len(best) == BEST and all(_has_pick(g) for _, g in best) else []
-
-
-def _seen(group: Dict[str, Any]) -> bool:
-    return bool(group["reviewed"] and _has_pick(group))
-
-
-def best_checked(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """What the photographer said about the best scenes, or None when there are too few to ask."""
-    best = [g for _, g in _best_scenes(state)]
-    if not best:
-        return None
-    left = sum(not g["reviewed"] for g in best)
-    liked = sum(bool(g["reviewed"] and g["chosen"]) for g in best)
-    return {"of": BEST, "left": left, "liked": liked, "few": not left and liked <= FEW}
-
-
-def next_to_check(state: Dict[str, Any]) -> List[str]:
-    """
-    One photo of each scene to ask about next, best first: what is left of the best ones, then
-    the next BEST. Scenes without a pick get their best photo as one.
-    """
-    left = [(n, g) for n, g in _best_scenes(state) if not g["reviewed"]]
-    left = left or [(n, g) for n, g in _scenes(state) if not _seen(g)][:BEST]
-    for name, group in left:
-        if not _has_pick(group):
-            group.update(suggested=[name], chosen=[name], reviewed=False)
-    return [n for n, _ in left]
-
-
-def shrink_if_few(state: Dict[str, Any]) -> None:
-    """
-    When the best scenes had few keepers, calls only a sixth of what was not checked yet good.
-    What was checked or changed stays.
-    """
-    if not (best_checked(state) or {}).get("few"):
-        return
-    unseen = [(n, g) for n, g in _scenes(state) if not _seen(g) and g["chosen"] == g["suggested"]]
-    good = round(sum(len(g["frames"]) for _, g in unseen) * FEW_SHARE)
-    for i, (name, g) in enumerate(unseen):
-        if i >= good:
-            g.update(suggested=[], chosen=[], reviewed=True)
-        elif not _has_pick(g):
-            g.update(suggested=[name], chosen=[name], reviewed=False)
 
 
 def log_choice(output_dir: Path, entry: Dict[str, Any]) -> None:
