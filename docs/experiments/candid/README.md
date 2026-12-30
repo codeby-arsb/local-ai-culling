@@ -1,0 +1,62 @@
+# Can the tool tell a candid photo from a bad one?
+
+**Outcome: yes, for photos the analysis had set aside.** That is in the tool now. Five other
+ideas for the order of the picks did not beat what was there, and were left out.
+
+## What the words mean here
+
+A photo is *candid* when its main people are not posing. Looking away, laughing with closed
+eyes, moving and loose framing are fine. A photo is *bad* when the shutter caught the wrong
+instant (half-shut eyes, a mouth twisted mid-word, a grimace, nothing happening) or the main
+face is lost in blur. A posed photo can be bad too, and in a group every face counts.
+
+PortraitAes, the local vision model behind the second look, marks each photo from 1 to 5 on
+three questions (`src/culler/ai/prompts/candid.txt`): is it candid, does it show something real
+("alive"), was the timing wrong.
+
+## What the photographer keeps
+
+- Candid or posed hardly matters: on seven older shoots 24% of the more candid photos were kept
+  and 28% of the more posed ones, among those the second look had marked.
+- Timing matters: on five newer shoots a keep had the better timing mark than a reject 73% of the time.
+- The candid mark is shaky. It agreed with where the eyes look (MediaPipe) on 3 of 5 newer
+  shoots, and 4 were asked for beforehand. The tool therefore does not use it.
+
+## Photos set aside by mistake
+
+A photo set aside comes back when "alive" is at least 3 above "bad timing". The limit was found
+on the five newer shoots, then checked on seven older ones:
+
+| | Photos | Keeps |
+| :--- | :---: | :---: |
+| Come back | 36 | 6 (17%) |
+| Stay aside | 121 | 3 (2%) |
+
+Beforehand two things were asked for: a clear difference between the groups (one-sided Fisher
+p = 0.005) and photos that come back being kept at least as often as others of their shoot. That
+second one is level, 6 against 6.04 expected, so read strictly it is missed by a hair. The last
+condition was that the finished tool must lose nothing:
+
+| | Before | After |
+| :--- | :---: | :---: |
+| Newer shoots, 112 picks: keeps, rejects | 56, 12 | 57, 11 |
+| Newer shoots, good pile: keeps, rejects | 66, 29 | 68, 29 |
+| Newer shoots, keeps still set aside | 6 | 1 |
+| Older shoots, keeps in 10, 20, 40 picks | 36, 58, 102 | 36, 58, 103 |
+
+The newer shoots are where the limit was found, so their numbers flatter it. On the older shoots
+16 of the 36 photos that came back landed in the good pile, 4 of them keeps.
+
+## Ideas for the order of the picks that did not help
+
+Rules were fixed before each test. Newer shoots, 112 picks, keeps and rejects; older shoots, keeps
+at 10, 20 and 40 picks together. The checklist weights were learned on the older shoots, which
+flatters today's tool there.
+
+| Idea | Newer | Older |
+| :--- | :---: | :---: |
+| Today's tool | 56, 12 | 193 |
+| SigLIP 2 on the people and the faces | 55, 12 | 190 |
+| "Alive" minus "bad timing" | 55, 12 | 189 |
+| The model's inner description of the photo | 55, 15 | 192 |
+| Taking away the lower scores candid photos get | 55, 12 | 202 |

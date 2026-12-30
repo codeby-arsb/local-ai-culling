@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from culler.ai.emotion import rescued
+
 KEEP = "KEEP"
 REJECT = "REJECT"
 UNDONE = "UNDONE"  # takes back an earlier decision
@@ -107,6 +109,12 @@ REJECT_WORDS = (("softer", "blurry"), ("Eyes closed", "eyes closed"), ("black", 
 
 
 def reject_reasons(output_dir: Path) -> Dict[str, str]:
+    """{filename: why it stays set aside}: what the analysis set aside, without what the second look brought back."""
+    back = rescued(output_dir)
+    return {fn: why for fn, why in set_aside(output_dir).items() if fn not in back}
+
+
+def set_aside(output_dir: Path) -> Dict[str, str]:
     """{filename: why the analysis set it aside}, in words for the photographer."""
     return {
         fn: next((words for sign, words in REJECT_WORDS if sign in (row.get("Reasons") or "")), "clear fault")

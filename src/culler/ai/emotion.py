@@ -1,8 +1,10 @@
 """
 Optional second look at the most promising photos, by the PortraitAes vision model: how
 well the people carry an expression, and seven marks from a culling checklist (is the main
-face sharp, how does the worst-looking person look, ...), each 1 to 5. Only the order of
-the photos depends on it; it never rejects one.
+face sharp, how does the worst-looking person look, ...), each 1 to 5. The order of the
+photos depends on it; it never rejects one. Photos the analysis set aside get a look too: a
+candid photo with a real moment and good timing comes back, even when it is soft or the eyes
+are closed in a laugh.
 
 It takes about 3.5 s per photo on an M5, so only the best fifth of a shoot, by what earlier
 shoots taught, gets both. The other frames of those bursts get the emotion score alone, to
@@ -14,6 +16,7 @@ python -m culler.ai.emotion --output OUT    score a shoot analysed earlier
 """
 
 import argparse
+import functools
 import importlib.util
 import json
 import logging
@@ -24,7 +27,7 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set
 
 import numpy as np
 from PIL import Image
@@ -56,6 +59,11 @@ CHECKLIST = {
     "face_sharp": 0.224, "subject_clear": -0.068, "moment": -0.076, "weakest_face": 0.330,
     "pose": -0.031, "light": -0.027, "framing": 0.089,
 }
+# "Does it show something real" and "was the shutter pressed at the wrong instant", 1 to 5. A photo
+# set aside comes back when the first is this much higher than the second. On seven older shoots
+# that brought back 36 photos, kept as often as any other (6), and left 121 aside with 3 keeps.
+TIMING = ("alive", "bad_timing")
+RESCUE = 3.0
 # Usual differences within a burst, to weigh the ranking and the emotion score equally there.
 RANK_SPREAD, EMOTION_SPREAD = 0.328, 0.179
 
@@ -225,14 +233,17 @@ def setup() -> Path:
 
 
 def _saved(output_dir: Path) -> Dict[str, Dict[str, Any]]:
-    """{"scores": {preview: emotion}, "marks": {preview: checklist marks}}; a preview's name changes with its photo."""
-    empty: Dict[str, Dict[str, Any]] = {"scores": {}, "marks": {}}
+    """
+    {"scores": {preview: emotion}, "marks": {preview: checklist marks}, "timing": {preview: TIMING marks}};
+    a preview's name changes with its photo.
+    """
+    empty: Dict[str, Dict[str, Any]] = {"scores": {}, "marks": {}, "timing": {}}
     try:
         saved = json.loads((output_dir / ".internal" / SCORES_FILENAME).read_text(encoding="utf-8"))
         if saved.get("model") != MODEL_ID:
             return empty
         marks = saved.get("marks", {}) if saved.get("checklist") == list(CHECKLIST) else {}
-        return {"scores": dict(saved["scores"]), "marks": dict(marks)}
+        return {"scores": dict(saved["scores"]), "marks": dict(marks), "timing": dict(saved.get("timing", {}))}
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return empty
 
@@ -249,6 +260,11 @@ def second_look(output_dir: Path) -> Dict[str, Dict[str, Any]]:
     """The saved scores and marks by filename instead of preview."""
     saved, index = _saved(output_dir), _preview_index(output_dir)
     return {kind: {fn: values[p] for fn, p in index.items() if p in values} for kind, values in saved.items()}
+
+
+def rescued(output_dir: Path) -> Set[str]:
+    """Photos the analysis set aside that show a real moment at the right instant."""
+    return {fn for fn, (alive, bad) in second_look(output_dir)["timing"].items() if alive - bad >= RESCUE}
 
 
 def _add(scores: Dict[str, float], values: Mapping[str, float]) -> Dict[str, float]:
@@ -299,20 +315,24 @@ def _best_frame_first(
     return ranked
 
 
-def score_photos(output_dir: Path, listed: Sequence[str], mates: Sequence[str] = ()) -> int:
+def score_photos(
+    output_dir: Path, listed: Sequence[str], mates: Sequence[str] = (), aside: Sequence[str] = (),
+    load: Optional[Callable[[], Callable[[str, Sequence[str]], Reader]]] = None,
+) -> int:
     """
     Emotion and checklist for the listed photos, emotion alone for the other frames of
-    their bursts. Reuses earlier results and saves as it goes. Returns how many looks were new.
+    their bursts, timing for the photos set aside. Reuses earlier results and saves as it goes. Returns how many looks were new.
     """
     internal, saved, index = output_dir / ".internal", _saved(output_dir), _preview_index(output_dir)
     todo = [("scores", fn) for fn in [*listed, *mates] if fn in index and index[fn] not in saved["scores"]]
     todo += [("marks", fn) for fn in listed if fn in index and index[fn] not in saved["marks"]]
+    todo += [("timing", fn) for fn in aside if fn in index and index[fn] not in saved["timing"]]
     if not todo:
         return 0
     logger.info(f"Emotion score: 0/{len(todo)} photos")
-    reader, new = load_reader(), 0
+    reader, new = (load or load_reader)(), 0
     emotion_of = reader("portraitaes_emotion.txt", [EMOTION_KEY])
-    marks_of = reader("checklist.txt", list(CHECKLIST))
+    marks_of = {"marks": reader("checklist.txt", list(CHECKLIST)), "timing": reader("candid.txt", TIMING)}
     start = last_note = time.perf_counter()
 
     def save():
@@ -328,7 +348,7 @@ def score_photos(output_dir: Path, listed: Sequence[str], mates: Sequence[str] =
                 meta = json.loads((internal / "metadata" / f"{fn}.json").read_text(encoding="utf-8"))
                 values = emotion_of(_people(preview, meta))
             else:
-                values = marks_of(_whole(preview))
+                values = marks_of[kind](_whole(preview))
             if all(math.isfinite(v) for v in values):
                 saved[kind][index[fn]] = values[0] if kind == "scores" else values
                 new += 1
@@ -351,14 +371,18 @@ def score_shoot(output_dir: Path) -> int:
     if not is_enabled():
         return 0
     try:
+        from culler.cull.moments import set_aside
         from culler.dashboard import cull_api, feedback_server
 
         feedback_server.open_shoot(output_dir)
+        load = functools.cache(load_reader)  # both rounds share one model, freed afterwards
+        new = score_photos(output_dir, [], aside=list(set_aside(output_dir)), load=load)
         burst = {f["filename"]: f["burst"] for f in cull_api._pool_frames("all")}
         known = feedback_server.scores_from_earlier_shoots(output_dir)
         listed = shortlist({fn: known.get(fn, np.nan) for fn in burst})
         theirs = {burst[fn] for fn in listed}
-        new = score_photos(output_dir, listed, [fn for fn in burst if burst[fn] in theirs and fn not in set(listed)])
+        mates = [fn for fn in burst if burst[fn] in theirs and fn not in set(listed)]
+        new += score_photos(output_dir, listed, mates, load=load)
     except Exception as e:
         logger.warning(f"Emotion score skipped, the rest of the analysis is unaffected: {e}")
         return 0

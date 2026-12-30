@@ -2,6 +2,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 from PIL import Image
 
@@ -109,7 +110,7 @@ def test_scores_change_the_picks_are_reused_and_survive_a_crash(shoot, monkeypat
     assert [f["filename"] for g in body["set"]["groups"] for f in g["frames"] if f["suggested"]] == [best]
 
     path.write_text("not json")
-    assert emotion.second_look(out) == {"scores": {}, "marks": {}}
+    assert emotion.second_look(out) == {"scores": {}, "marks": {}, "timing": {}}
 
     def broken():
         raise RuntimeError("out of memory")
@@ -122,3 +123,41 @@ def _pool():
     from culler.dashboard import cull_api
 
     return cull_api._pool_frames("all")
+
+
+def test_a_photo_set_aside_comes_back_for_a_real_moment_at_the_right_instant(shoot, monkeypatch):  # noqa: F811
+    from culler.cull import moments
+
+    _, out, client = shoot
+    everything = client.post("/api/cull/set/sort").json()["set"]["groups"]
+    table = out / "final_export.csv"
+    rows = pd.read_csv(table)
+    rows.loc[0, ["Decision", "Reasons"]] = ["REJECT", "Much softer than neighbouring shots"]
+    rows.to_csv(table, index=False)
+    aside = sorted(moments.set_aside(out))
+    assert aside and not {f["filename"] for f in _pool()} & set(aside)
+    index = {fn: f"{fn}.abc.jpg" for g in everything for fn in (f["filename"] for f in g["frames"])}
+    (out / ".internal" / "previews").mkdir(parents=True, exist_ok=True)
+    for name in index.values():
+        Image.new("RGB", (60, 40)).save(out / ".internal" / "previews" / name)
+    (out / ".internal" / "preview_index.json").write_text(json.dumps(index))
+    monkeypatch.setattr(emotion, "is_enabled", lambda: True)
+    timing, loads = [4.0, 1.5], []
+
+    def load_reader():
+        loads.append(1)
+        return lambda prompt_file, keys: lambda image: timing if keys == emotion.TIMING else [3.0] * len(keys)
+
+    monkeypatch.setattr(emotion, "load_reader", load_reader)
+    emotion.score_shoot(out)
+    assert loads == [1]
+    assert emotion.rescued(out) == set() and set(moments.reject_reasons(out)) == set(aside)  # 2.5 is not enough
+
+    timing[:] = [4.5, 1.5]
+    (out / ".internal" / emotion.SCORES_FILENAME).unlink()
+    emotion.score_shoot(out)
+    assert emotion.rescued(out) == set(aside) and not moments.reject_reasons(out)
+    assert set(aside) <= {f["filename"] for f in _pool()}
+    frames = [f for g in client.post("/api/cull/set/sort").json()["set"]["groups"] for f in g["frames"]]
+    assert set(aside) <= {f["filename"] for f in frames} and not any(f["why"] for f in frames)
+    assert set(aside) <= set(emotion.second_look(out)["scores"])  # and it is ranked like any other photo

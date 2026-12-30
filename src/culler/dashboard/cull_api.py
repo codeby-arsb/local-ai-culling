@@ -152,12 +152,12 @@ def _pool_frames(pool: str, aside: bool = False) -> List[Dict[str, Any]]:
     """
     output_dir = _output_dir()
     moments = mo.load_moments(output_dir, _server()._latest_feedback_decisions(output_dir))
-    analysis = {fn: row.get("Decision") for fn, row in mo.known_photos(output_dir).items()}
+    set_aside = mo.reject_reasons(output_dir)
 
     def wanted(frame):
         if pool == "liked":
             return frame["decision"] == mo.KEEP
-        return frame["decision"] != mo.REJECT and (aside or analysis.get(frame["filename"]) != "REJECT")
+        return frame["decision"] != mo.REJECT and (aside or frame["filename"] not in set_aside)
 
     return [
         {**frame, "burst": str(i)}

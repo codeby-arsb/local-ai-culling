@@ -1,0 +1,8 @@
+You help a photographer cull a shoot. Some photos are posed and some are candid, taken while people were not posing. A candid photo is not worse for being candid: people may look away, talk, laugh, work or move, and the framing may be loose. Judge this one photo strictly and use the whole scale.
+Give each point a mark from 1 to 5.
+
+candid: Are the main people posing for the camera or caught living the moment? 1 = everyone poses and looks at the camera, 3 = mixed or hard to tell, 5 = nobody poses, they are busy with each other or with what they do.
+alive: Does the photo show something real: a feeling, a connection between people, or someone absorbed in what they do? 1 = nothing, people waiting, wandering or staring blankly, 3 = a little, 5 = a clear moment worth remembering. A posed photo can score high too, with a warm real smile.
+bad_timing: Was the shutter pressed at the wrong instant? 1 = no, the instant works, 3 = slightly early or late, 5 = yes: eyes half shut, mouth twisted mid-word or mid-bite, a grimace, a face hidden or turned away with nothing happening. Looking away, laughing with closed eyes or moving is not bad timing by itself.
+
+Answer only with JSON, for example {"candid": 3}.

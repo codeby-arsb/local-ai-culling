@@ -58,7 +58,7 @@ JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from a
 
 ![Photos split into good ones above and not good ones below](docs/screenshots/good_and_not_good.jpg)
 
-The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright. Blurry ones with a face in them come first, under **Check these**, because that is where good photos are most often set aside by mistake.
+The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright. Blurry ones with a face in them come first, under **Check these**, because that is where good photos are most often set aside by mistake. With the expression model, a soft or closed-eyes photo that shows a real moment at the right instant, such as a laugh or someone moving, is sorted like any other photo instead.
 
 Click a photo to see it large next to the others of the same scene, with faces enlarged, and choose the better frame:
 
@@ -147,6 +147,8 @@ What we know about its limits:
 | D (held-out test) | Travel, two cameras | 1,307 | 268 | 88 (6.7%) | 8 | AUC 0.55, 35% |
 
 The blur rule was tuned on shoots A to C, so shoot D, kept aside until the rules were frozen, is the honest test: 8 of the 88 photos it set aside were keepers. The photographer went through all 41 set aside on A to C and would have thrown each of them out.
+
+These numbers are for the rules alone. The expression model then brings back candid photos that look alive and well timed: 5 of the 8 keepers of shoot D, together with 18 other photos. It also brings back 10 of the 41 from A to C, so a few bad ones return to the sorting too.
 
 ## How it works
 
