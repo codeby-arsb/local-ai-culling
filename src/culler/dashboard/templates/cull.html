@@ -593,7 +593,7 @@ $('foot').onclick = (e) => { const b = e.target.closest('[data-do]'); if (b) { a
 // ---- Finish ----
 function finish() {
   if (onScreen('cull')) tick();
-  if (mode === 'set') { checking ? endCheck() : showSet(); return; }
+  if (mode === 'set') { showSet(); return; }
   showDone();
 }
 function showDone(toUse) {
@@ -706,32 +706,7 @@ for (const a of document.querySelectorAll('.shoot-name')) a.onclick = async (e) 
 };
 $('open-set').onclick = () => theSet.sorted ? openSorted() : (enter('set', theSet.groups), showSet());
 $('set-done').onclick = () => showDone('set');
-$('check').onclick = () => asksBest() ? checkBest() : open(Math.max(0, moments.findIndex(m => !m.reviewed)));
-// ---- The best scenes first: few liked ones mean a shoot with few keepers ----
-let checking = false;  // moments are only the scenes being asked about, best first
-const asksBest = () => theSet.sorted && theSet.best && (theSet.best.left || theSet.best.few);
-async function checkStep(url) {
-  await waitForSaves();
-  const r = await post(url, {}), d = await r.json();
-  if (!r.ok) throw new Error(d.message);
-  theSet = d.set; history = []; problem('');
-  return d;
-}
-async function checkBest() {
-  $('check').disabled = true;
-  try {
-    const d = await checkStep('/api/cull/set/check'), scenes = d.check.map(n => theSet.groups.find(g => g.frames.some(f => f.filename === n)));
-    enter('set', theSet.groups);
-    if (!scenes.length) { drawSet(); setStatus('You have seen every scene.'); }
-    else { checking = true; moments = scenes; open(0); }
-  } catch (e) { problem(e.message || 'That did not work. Is the tool still running in the terminal?'); }
-  $('check').disabled = false;
-}
-async function endCheck() {
-  try { await checkStep('/api/cull/set/checked'); }
-  catch (e) { problem(e.message || 'That did not work. Is the tool still running in the terminal?'); return; }
-  checking = false; $('number').value = ''; enter('set', theSet.groups); showSet();
-}
+$('check').onclick = () => open(Math.max(0, moments.findIndex(m => !m.reviewed)));
 let view = 'sort', useWhich = '';  // view: 'sort' is good and not good, 'top' the best few of the good ones
 async function showSet() {
   if (!onScreen('set')) lastSeen = performance.now();
@@ -756,7 +731,7 @@ function drawNumber() {
   const most = goodCount(), top = view === 'top';
   $('number').max = most;
   if (top) $('number').value = theSet.top.n;
-  else if (!+$('number').value || +$('number').value > most) $('number').value = Math.min(theSet.best?.few ? Math.max(1, theSet.groups.filter(g => g.reviewed && g.frames.some(f => f.decision === 'KEEP')).length) : 20, most);
+  else if (!+$('number').value || +$('number').value > most) $('number').value = Math.min(20, most);
   $('number-back').textContent = top ? 'Back to good and not good' : `Use all ${most} good ones`;
   $('number-back').disabled = $('number-go').disabled = $('number').disabled = !most;
   sayNumber();
@@ -815,8 +790,6 @@ function drawSorted() {
   const top = view === 'top', good = setSize(), bad = setFrames().length - good, unseen = moments.filter(g => hasPick(g) && !g.reviewed).length;
   $('check').hidden = top; $('set-done').hidden = true; $('check').className = '';
   $('check').textContent = unseen ? 'Check the good ones one by one' : 'Go through the good ones again';
-  const b = theSet.best;
-  if (asksBest()) { $('check').textContent = !b.left ? `Check ${b.of} more` : b.left < b.of ? `Carry on checking (${b.left} left)` : `Check the best ${b.of}`; $('check').className = b.left ? 'primary' : ''; }
   if (top) {
     const best = bestFew(), chosen = new Set(best), where = new Map(moments.flatMap(g => g.frames.map(f => [f.filename, [g, f]])));
     const rest = theSet.ranked.filter(n => !chosen.has(n)), make = (names, up) => names.filter(n => where.has(n)).map(n => tileOf(...where.get(n), up));
@@ -828,9 +801,7 @@ function drawSorted() {
     return;
   }
   $('set-title').textContent = shoot;
-  $('set-sub').textContent = b?.few
-    ? `Few keepers here: you liked ${b.liked || 'none'} of the best ${b.of} scenes, so fewer photos are called good. There may be more among the others: check ${b.of} more, or drag any photo up.`
-    : (b?.left ? `Start with the best ${b.of} scenes, so the tool can tell if this shoot has few keepers. ` : '') + 'This is what the tool thinks. Drag any photo it got wrong, up or down. Click one to see it large.';
+  $('set-sub').textContent = 'This is what the tool thinks. Drag any photo it got wrong, up or down. Click one to see it large.';
   $('chosen-title').textContent = `Good (${good})`; $('unused-title').textContent = `Not good (${bad})`;
   $('chosen').replaceChildren(...tilesOf(f => f.decision === 'KEEP')); $('unused').replaceChildren(...tilesOf(f => f.decision !== 'KEEP' && !f.doubtful));
   const doubtful = tilesOf(f => f.decision !== 'KEEP' && f.doubtful);

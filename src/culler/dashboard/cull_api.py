@@ -210,7 +210,6 @@ def _set_payload() -> Dict[str, Any]:
             "sorted": "order" in state,
             "ranked": fin.ranked_good(state) if "order" in state else [],
             "top": state.get("top"),
-            "best": fin.best_checked(state),
             "new_keepers": len(set(by_name) - grouped),
             "groups": [
                 {
@@ -305,7 +304,7 @@ def sort_shoot():
     if before and "order" not in before and yes and all(g["reviewed"] for g in before["groups"]):
         # A finished set from before photos were sorted stays the photos to use.
         top = {"n": len(yes), "lift": sorted(yes), "drop": []}
-    state = {
+    fin.save_set(output_dir, {
         "pool": "all",
         "target": len(good),
         "order": order + aside,
@@ -314,43 +313,13 @@ def sort_shoot():
             {
                 "frames": g,
                 # Photos they chose themselves are theirs, not the tool's, and rank first.
-                # Those they turned down stay marked as such, also below the line.
-                "suggested": [n for n in g if (n in good or n in no) and n not in yes],
+                "suggested": [n for n in g if n in good and n not in yes],
                 "chosen": [n for n in g if n in yes or (n in good and n not in no)],
                 "reviewed": not any(n in good for n in g) or any(n in yes or n in no for n in g),
             }
             for g in groups
         ],
-    }
-    fin.shrink_if_few(state)
-    fin.save_set(output_dir, state)
-    return _set_payload()
-
-
-def _sorted_state() -> Optional[Dict[str, Any]]:
-    state = fin.load_set(_output_dir(), [f["filename"] for f in _pool_frames(_saved_pool(), aside=True)])
-    return state if state and "order" in state else None
-
-
-@router.post("/api/cull/set/check")
-def check_next():
-    """The scenes to ask the photographer about next, best first."""
-    state = _sorted_state()
-    if state is None:
-        return _error("Your photos are not sorted yet. Reload the page.", 409)
-    names = fin.next_to_check(state)
-    fin.save_set(_output_dir(), state)
-    return {**_set_payload(), "check": names}
-
-
-@router.post("/api/cull/set/checked")
-def checked():
-    """After a round of checking: calls fewer photos good when the best scenes had few keepers."""
-    state = _sorted_state()
-    if state is None:
-        return _error("Your photos are not sorted yet. Reload the page.", 409)
-    fin.shrink_if_few(state)
-    fin.save_set(_output_dir(), state)
+    })
     return _set_payload()
 
 
@@ -358,8 +327,8 @@ def checked():
 def set_top(body: Top):
     """How many of the good photos to use, and which were put in or taken out by hand."""
     output_dir = _output_dir()
-    state = _sorted_state()
-    if state is None:
+    state = fin.load_set(output_dir, [f["filename"] for f in _pool_frames(_saved_pool(), aside=True)])
+    if state is None or "order" not in state:
         return _error("Your photos are not sorted yet. Reload the page.", 409)
     state["top"] = None
     if body.n is not None:
