@@ -60,3 +60,18 @@ flatters today's tool there.
 | "Alive" minus "bad timing" | 55, 12 | 189 |
 | The model's inner description of the photo | 55, 15 | 192 |
 | Taking away the lower scores candid photos get | 55, 12 | 202 |
+
+The last one, measured with the rescue above already in (today's tool then has 57, 11 and 193):
+
+| Judging each face on its own, the lowest one counts | Newer, picks | Newer, good pile | Older |
+| :--- | :---: | :---: | :---: |
+| Without | 57, 11 | 68, 29 | 193 |
+| Faces cut from the full-size photos | 57, 10 | 72, 26 | 200 |
+| Faces cut from the previews the tool has | 54, 11 | 67, 26 | not run |
+
+It is what the photographer looks at in a group, and the full-size version looked good. But the
+two versions largely agree about the faces (rank correlation about 0.8 on three of five shoots) and still end up
+this far apart, so the gain may be luck. It is worth one more test on a shoot sorted before
+anyone sees the picks. Until then the checklist's mark for the worst-looking face, which already
+counts most, does this job from the whole photo. For groups of three or more it is weak on the
+older shoots (it prefers a keep 56 to 58% of the time, 50% being luck).
