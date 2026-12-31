@@ -92,7 +92,7 @@ keeps (good pile 280 against 288, picks 181 against 193), because more photos ca
 Later the photographer gave 13 clear answers on back views of a college event with singers. With the
 other clear yes and no answers (25 and 32 in all) the marks do agree with the photographer: a yes scores
 higher than a no 79% of the time. They tell good from bad, but hardly good from passed over. In the order
-they still did not help. On six newer shoots 194 picks held 76 keeps instead of 78, and the good pile 101
+they still did not help. On six newer shoots 177 picks held 76 keeps instead of 78, and the good pile 101
 instead of 102, with as many rejects. Of the back views that were kept, few reach the second look at all.
 Bringing the best marked ones up from the whole shoot changed nothing on the new shoot (37 keeps, 12
 rejects instead of 14) and would cost about five more minutes for 400 photos.
