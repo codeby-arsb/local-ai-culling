@@ -75,3 +75,16 @@ this far apart, so the gain may be luck. It is worth one more test on a shoot so
 anyone sees the picks. Until then the checklist's mark for the worst-looking face, which already
 counts most, does this job from the whole photo. For groups of three or more it is weak on the
 older shoots (it prefers a keep 56 to 58% of the time, 50% being luck).
+
+## Photos from behind
+
+The photographer keeps a photo from behind when it looks meant that way: a pose, or a singer seen
+from behind on stage. The model finds photos from behind and marked each for "on purpose" and "strong
+scene". On 33 such photos of the newer shoots the marks agreed with the photographer (a keep scored higher than a
+reject 74% of the time). On 178 of the older shoots they did not (54%, shuffled marks did as well 21%
+of the time), so they are not used.
+
+Today's order does place these photos too low: 22 of 64 kept ones are in the good pile, against 256 of
+473 other keeps. Raising all of them to the level of the others was tried on the older shoots and cost
+keeps (good pile 280 against 288, picks 181 against 193), because more photos came up that were not kept.
+There was no sorted concert among these shoots, so that case is untested.
