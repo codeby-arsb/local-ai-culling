@@ -58,7 +58,7 @@ JPEG, PNG and RAW (`.arw`, `.cr2`, `.cr3`, `.nef`, `.dng`) all work, also from a
 
 ![Photos split into good ones above and not good ones below](docs/screenshots/good_and_not_good.jpg)
 
-The shoot opens split in two: **Good** (about a third of it) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright. Blurry ones with a face in them come first, under **Check these**, because that is where good photos are most often set aside by mistake. With the expression model, a soft or closed-eyes photo that shows a real moment at the right instant, such as a laugh or someone moving, is sorted like any other photo instead.
+The shoot opens split in two: **Good** (at most a third of it, one photo per scene) and **Not good**. Drag any photo it got wrong up or down. Photos with a clear fault are among the not good ones with a reason: blurry, eyes closed, too dark or too bright. Blurry ones with a face in them come first, under **Check these**, because that is where good photos are most often set aside by mistake. With the expression model, a soft or closed-eyes photo that shows a real moment at the right instant, such as a laugh or someone moving, is sorted like any other photo instead.
 
 Click a photo to see it large next to the others of the same scene, with faces enlarged, and choose the better frame:
 
@@ -168,7 +168,7 @@ graph TD
     G --> H
 ```
 
-A pick is scored by its faces and by what it shows, both compared with what you kept on earlier shoots. With the expression model, how well the people carry an emotion counts too. The set takes one photo per burst first and avoids photos that look alike.
+A pick is scored by its faces and by what it shows, both compared with what you kept on earlier shoots. With the expression model, how well the people carry an emotion counts too. The set takes one photo per scene first (a burst, or photos taken within 30 seconds that look alike) and avoids photos that look alike.
 
 ### The three reject rules
 

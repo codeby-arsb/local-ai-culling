@@ -243,7 +243,9 @@ def _scored(frames: List[Dict[str, Any]], pool: str = "all"):
 
 def _pick(frames: List[Dict[str, Any]], target: int, pool: str = "all"):
     names, bursts, scores, vectors = _scored(frames, pool)
-    return names, bursts, vectors, fin.suggest(names, bursts, scores, vectors, target)
+    times = mo.capture_times(_output_dir())
+    return names, bursts, vectors, fin.suggest(
+        names, bursts, scores, vectors, target, [times.get(n, np.nan) for n in names])
 
 
 @router.get("/api/cull/set")
@@ -292,11 +294,12 @@ def sort_shoot():
     before = fin.load_set(output_dir, everything) if _saved_pool() == "all" else None
     yes, no = fin.corrections(before)
     names, bursts, scores, vectors = _scored(frames)
-    order = fin.in_order(names, bursts, scores, vectors)
-    good = set(order[:max(1, round(len(everything) * fin.GOOD_SHARE))])
-    times = mo.capture_times(output_dir)
-    groups = fin.group_lookalikes(
-        names, bursts, vectors, [n for n in names if n in good], [times.get(n, np.nan) for n in names])
+    taken = mo.capture_times(output_dir)
+    times = [taken.get(n, np.nan) for n in names]
+    order = fin.in_order(names, bursts, scores, vectors, times=times)
+    most = max(1, round(len(everything) * fin.GOOD_SHARE))
+    good = set(fin.in_order(names, bursts, scores, vectors, most, times, one_per_scene=True))
+    groups = fin.group_lookalikes(names, bursts, vectors, [n for n in names if n in good], times)
     aside = [n for n in everything if n not in set(names)]
     place = {n: i for i, n in enumerate(everything)}
     groups = sorted(groups + [[n] for n in aside], key=lambda g: place[g[0]])

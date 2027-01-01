@@ -153,6 +153,21 @@ def test_the_best_ten_are_the_first_half_of_the_best_twenty():
         assert set(order[:n]) == set(suggest(names, bursts, scores, vectors, n))
 
 
+def test_one_photo_per_scene_even_when_the_scene_is_several_bursts():
+    # a to d show the same scene in four bursts; d was taken a minute later, e shows something else.
+    names, bursts, scores = list("abcde"), list("12345"), [3.0, 5.0, 4.0, 2.0, 1.0]
+    vectors, times = np.array([[1, 0], [1, 0.1], [1, 0.05], [1, 0.02], [0, 1]], dtype=float), [0, 10, 25, 90, 95]
+    assert in_order(names, bursts, scores, vectors, None, times, one_per_scene=True) == ["b", "e", "d"]
+    assert set(in_order(names, bursts, scores, vectors, None, times)) == set(names)  # the others come last
+    assert in_order(names, bursts, scores, vectors, None, times)[3:] == ["c", "a"]
+    assert suggest(names, bursts, scores, vectors, 3, times) == ["b", "d", "e"]
+    # Without capture times or descriptions only bursts count.
+    assert len(in_order(names, bursts, scores, vectors, None, one_per_scene=True)) == 5
+    assert len(in_order(names, ["1", "1", "2", "2", "3"], scores, None, None, times, one_per_scene=True)) == 3
+    # The others of the scene are shown with the photo that was picked.
+    assert group_lookalikes(names, bursts, vectors, ["b", "e"], times) == [["a", "b", "c", "d"], ["e"]]
+
+
 def _sort(client):
     return client.post("/api/cull/set/sort", json={}).json()["set"]
 

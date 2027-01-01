@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- **One photo per scene**: Good no longer holds several photos of the same scene. Until now a scene counted as several bursts as soon as people moved. Photos within 30 seconds that look alike are now one scene, only the best of them is good, and the others are shown with it. Good is smaller when a shoot has few scenes. Shoots sorted earlier stay as they are until "Sort again".
+
 ### Added
 - **Candid is not bad**: with the optional expression model, a photo set aside as blurry or with closed eyes is sorted with the others again when it shows a real moment at the right instant. On five newer shoots keeps stuck among the photos set aside fell from 6 to 1, and picks went from 56 keeps and 12 rejects to 57 and 11.
 - **Check these**: photos marked blurry that have a face in them come first among the not good ones, so a good one is easy to spot and drag up. Which photos are set aside has not changed.
